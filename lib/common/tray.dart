@@ -9,6 +9,7 @@ import 'l10n_labels.dart';
 import 'app_ports.dart';
 import 'constant.dart';
 import 'keyboard.dart';
+import 'print.dart';
 import 'provider_reader.dart';
 import 'system.dart';
 import 'window.dart';
@@ -42,6 +43,9 @@ class AppTray implements TrayPort {
   String get _trayIconSuffix {
     return isWindows ? 'ico' : 'png';
   }
+
+  @override
+  bool get listsGroups => false;
 
   bool _isTemplate(bool monochrome) => isMacOS && monochrome;
 
@@ -89,32 +93,11 @@ class AppTray implements TrayPort {
     required TrayState trayState,
     required Traffic traffic,
     required ProviderReader read,
-  }) => _show(trayState: trayState, traffic: traffic, read: read);
-
-  Future<void> openMenu({
-    required TrayState trayState,
-    required ProviderReader read,
-  }) async {
-    if (_isShutDown) return;
-    await _show(
-      trayState: trayState,
-      traffic: read(trayTitleStateProvider).traffic,
-      read: read,
-      includeMenu: true,
-    );
-    if (!_isShutDown) await Tray.instance.openMenu();
-  }
-
-  Future<void> _show({
-    required TrayState trayState,
-    required Traffic traffic,
-    required ProviderReader read,
-    bool includeMenu = false,
   }) async {
     if (_isShutDown) {
       return;
     }
-    await Tray.instance.show(
+    final imageMissing = await Tray.instance.show(
       TraySpec(
         icon: TrayIcon.asset(
           getTrayIcon(
@@ -129,11 +112,15 @@ class AppTray implements TrayPort {
         toolTip: trayState.safeMode
             ? currentAppLocalizations.safeModeAppTitle(appName)
             : appName,
-        menu: !isMacOS || includeMenu
-            ? _buildMenu(trayState: trayState, read: read)
-            : const [],
+        menu: _buildMenu(trayState: trayState, read: read),
       ),
     );
+    if (imageMissing != null) {
+      commonPrint.log(
+        'Tray shown without its icon image: $imageMissing',
+        logLevel: LogLevel.error,
+      );
+    }
     await updateTitle(showTrayTitle: trayState.showTrayTitle, traffic: traffic);
   }
 
@@ -212,22 +199,23 @@ class AppTray implements TrayPort {
         const TrayMenuSeparator(),
       ],
       if (isMacOS) ...[
-        if (trayState.groups.isNotEmpty)
-          TrayMenuSubmenu(
-            label: appLocalizations.traySwitchNode,
-            items: _buildGroupMenu(trayState: trayState, read: read),
-          ),
+        TrayMenuAction(
+          label: appLocalizations.traySwitchNode,
+          onSelected: () {
+            window?.show();
+            read(currentPageLabelProvider.notifier).toPage(PageLabel.proxies);
+          },
+        ),
         TrayMenuSubmenu(
           label: appLocalizations.more,
           items: [
-            if (trayState.groups.isNotEmpty)
-              TrayMenuAction(
-                label: HotAction.delayTest.label,
-                detail: shortcut(HotAction.delayTest),
-                onSelected: () => read(
-                  proxiesActionProvider.notifier,
-                ).delayTestGroups(trayState.groups),
-              ),
+            TrayMenuAction(
+              label: HotAction.delayTest.label,
+              detail: shortcut(HotAction.delayTest),
+              onSelected: () => read(
+                proxiesActionProvider.notifier,
+              ).delayTestGroups(read(currentGroupsStateProvider).value),
+            ),
             _copyEnvironment(trayState, systemAction),
             TrayMenuCheckbox(
               label: appLocalizations.speedStatistics,
@@ -277,63 +265,6 @@ class AppTray implements TrayPort {
       isMacOS: isMacOS,
       isWindows: isWindows,
     ).text(hotKey.modifiers, key);
-  }
-
-  String? _delayText(int? delay) {
-    if (delay == null) {
-      return null;
-    }
-    return delay > 0
-        ? '$delay'
-        : delayFailureText(delay, currentAppLocalizations);
-  }
-
-  List<TrayMenuItem> _buildGroupMenu({
-    required TrayState trayState,
-    required ProviderReader read,
-  }) {
-    if (trayState.groups.isEmpty) {
-      return const [];
-    }
-    final delays = read(trayDelaysProvider);
-    final proxiesAction = read(proxiesActionProvider.notifier);
-    return [
-      for (final group in trayState.groups)
-        _buildGroupSubmenu(
-          group,
-          selectedName: read(selectedProxyNameProvider(group.name)),
-          delays: delays[group.name] ?? const {},
-          onSelected: (proxyName) {
-            proxiesAction.changeProxy(
-              groupName: group.name,
-              proxyName: proxyName,
-            );
-          },
-        ),
-    ];
-  }
-
-  TrayMenuSubmenu _buildGroupSubmenu(
-    Group group, {
-    required String? selectedName,
-    required Map<String, int> delays,
-    required void Function(String proxyName) onSelected,
-  }) {
-    return TrayMenuSubmenu(
-      label: group.name,
-      detail: _delayText(delays[selectedName]),
-      items: [
-        for (final proxy in group.all)
-          TrayMenuCheckbox(
-            label: proxy.name,
-            checked: selectedName == proxy.name,
-            detail: _delayText(delays[proxy.name]),
-            onSelected: () {
-              onSelected(proxy.name);
-            },
-          ),
-      ],
-    );
   }
 }
 

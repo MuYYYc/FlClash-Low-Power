@@ -3,12 +3,19 @@ part of '../action.dart';
 @Riverpod(keepAlive: true)
 class CommonAction extends _$CommonAction {
   CoreController get _core => ref.read(coreHandlerProvider);
-  Future<void>? _trafficUpdate;
-  Future<void>? _totalTrafficUpdate;
+  StreamSubscription<TrafficSample>? _trafficSubscription;
+  var _trafficFeed = TrafficFeed.off;
   CancelToken? _updateCancelToken;
 
   @override
-  void build() {}
+  void build() {
+    ref.onDispose(() => _trafficSubscription?.cancel());
+    ref.listen(coreStatusProvider, (_, _) => _syncTrafficFeed());
+    ref.listen(
+      appSettingProvider.select((state) => state.onlyStatisticsProxy),
+      (_, _) => _syncTrafficFeed(),
+    );
+  }
 
   void toggleRunning() {
     final running = !ref.read(isStartProvider);
@@ -55,72 +62,47 @@ class CommonAction extends _$CommonAction {
     });
   }
 
-  Future<void> updateTraffic({
-    bool includeTotal = true,
-    bool fresh = false,
-  }) async {
-    if (fresh) {
-      await Future.wait([
-        ?_trafficUpdate,
-        if (includeTotal) ?_totalTrafficUpdate,
-      ]);
-    }
-    if (!ref.mounted) {
+  /// The subscription ends with [TrafficFeed.off], so a feed nobody shows
+  /// costs the Core nothing.
+  void setTrafficFeed(TrafficFeed feed) {
+    if (_trafficFeed == feed) {
       return;
     }
-    final onlyStatisticsProxy = ref.read(
+    _trafficFeed = feed;
+    _syncTrafficFeed();
+  }
+
+  void _syncTrafficFeed() {
+    unawaited(_trafficSubscription?.cancel());
+    _trafficSubscription = null;
+    if (_trafficFeed == TrafficFeed.off ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    final onlyProxy = ref.read(
       appSettingProvider.select((state) => state.onlyStatisticsProxy),
     );
-    final updates = <Future<void>>[];
-    if (_trafficUpdate == null) {
-      final update = _updateCurrentTraffic(
-        onlyStatisticsProxy,
-      ).whenComplete(() => _trafficUpdate = null);
-      _trafficUpdate = update;
-      updates.add(update);
-    } else if (fresh) {
-      updates.add(_trafficUpdate!);
-    }
-    if (includeTotal && _totalTrafficUpdate == null) {
-      final update = _updateTotalTraffic(
-        onlyStatisticsProxy,
-      ).whenComplete(() => _totalTrafficUpdate = null);
-      _totalTrafficUpdate = update;
-      updates.add(update);
-    } else if (includeTotal && fresh) {
-      updates.add(_totalTrafficUpdate!);
-    }
-    await Future.wait(updates);
-  }
-
-  Future<void> _updateCurrentTraffic(bool onlyStatisticsProxy) async {
-    final traffic = await _readTraffic(
-      () => _core.getTraffic(onlyStatisticsProxy),
-    );
-    if (ref.mounted && traffic != null) {
-      ref.read(trafficsProvider.notifier).addTraffic(traffic);
-    }
-  }
-
-  Future<void> _updateTotalTraffic(bool onlyStatisticsProxy) async {
-    final traffic = await _readTraffic(
-      () => _core.getTotalTraffic(onlyStatisticsProxy),
-    );
-    if (ref.mounted && traffic != null) {
-      ref.read(totalTrafficProvider.notifier).value = traffic;
-    }
-  }
-
-  Future<Traffic?> _readTraffic(Future<Traffic> Function() request) async {
-    try {
-      return await request();
-    } catch (error) {
-      commonPrint.log(
-        'updateTraffic error: $error',
-        logLevel: coreFailureLogLevel(error),
-      );
-      return null;
-    }
+    _trafficSubscription = _core.api
+        .watchTraffic(
+          intervalMs: 1000,
+          onlyProxy: onlyProxy,
+          changesOnly: _trafficFeed == TrafficFeed.changesOnly,
+        )
+        .listen(
+          (sample) {
+            ref
+                .read(trafficsProvider.notifier)
+                .addTraffic(trafficOf(sample.up, sample.down));
+            ref.read(totalTrafficProvider.notifier).value = trafficOf(
+              sample.totalUp,
+              sample.totalDown,
+            );
+          },
+          onError: (Object error) => commonPrint.log(
+            'traffic feed error: ${compactError(error)}',
+            logLevel: coreFailureLogLevel(error),
+          ),
+        );
   }
 
   Future<bool> autoCheckUpdate() async {
@@ -329,14 +311,19 @@ class CommonAction extends _$CommonAction {
       }
       return;
     }
-    final started = windows?.runas(download.path, windowsUpdateArguments(pid));
-    if (started == true) {
-      await ref.read(systemActionProvider.notifier).handleExit();
-    } else if (started == false) {
-      await _showUpdateFailure(
-        download.tag,
-        currentAppLocalizations.updateInstallFailed,
+    if (windows case final win?) {
+      final exitCode = await win.runas(
+        download.path,
+        windowsUpdateArguments(pid),
       );
+      if (exitCode != null) {
+        await ref.read(systemActionProvider.notifier).handleExit();
+      } else {
+        await _showUpdateFailure(
+          download.tag,
+          currentAppLocalizations.updateInstallFailed,
+        );
+      }
     }
   }
 

@@ -70,6 +70,7 @@ docs/
 /libclash/
 /android/app/src/main/jniLibs/
 /services/helper/target
+/android/core/jni/target
 /macos/**/Package.resolved
 /macos/build/
 /env.json
@@ -85,3 +86,4 @@ devtools_options.yaml
 
 # Codex
 .codex/
+/core/Clash.Meta/

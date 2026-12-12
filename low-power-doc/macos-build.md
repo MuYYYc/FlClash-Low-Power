@@ -5,8 +5,8 @@
 ## 环境
 
 - macOS 26 (Apple Silicon) + Xcode 26
-- Flutter 3.50.1（自带 Dart 3.14.0），见 `.fvmrc`，与 0.9.5 的 CI 一致
-- Go 1.27.2、Rust 1.99.1；macOS 插件改用 Swift Package Manager
+- Flutter 3.50.2，见 `.fvmrc`
+- Go 1.27.3（须与 `concord/crates/tsnet/go/go.mod` 一致）、Concord 使用 Rust 1.100.0，原生插件使用 Rust 1.99.1；macOS 插件改用 Swift Package Manager
 
 ### 安装与升级
 
@@ -16,11 +16,11 @@ brew install go rustup
 brew upgrade --cask flutter
 brew upgrade go rustup
 rustup toolchain install 1.99.1 --profile minimal --component rustfmt
-rustup default 1.99.1
+rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
 brew link --force rustup
 ```
 
-本机使用 Homebrew 的 Flutter、Go 和 rustup。Rust SDK 由 rustup 管理并固定到项目的 1.99.1，不重复安装 Homebrew Rust。
+本机使用 Homebrew 的 Flutter、Go 和 rustup。Rust SDK 由 rustup 管理，按各组件的 rust-toolchain.toml 选择版本，不重复安装 Homebrew Rust。
 项目 `.fvm/` 仅保存 SDK 链接，不单独存放 Flutter。
 
 ```bash

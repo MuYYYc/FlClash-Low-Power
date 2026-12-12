@@ -155,6 +155,8 @@ run_flutter_build() {
 
   (
     cd "$project_dir"
+    export FLUTTER_XCODE_ARCHS=arm64
+    export FLUTTER_MACOS_ARM64_ONLY=false
     "${flutter_command[@]}" "${build_arguments[@]}"
   )
 }
@@ -177,6 +179,11 @@ sign_nested_code() {
 
   # Sign files before their containing bundles, from deepest to shallowest.
   while IFS= read -r -d '' path; do
+    # Concord pins the signed Tailscale library byte for byte.
+    if [[ "${path##*/}" == libconcord_tsnet.dylib ]]; then
+      codesign --verify --strict "$path"
+      continue
+    fi
     if file -b "$path" | grep -q 'Mach-O'; then
       sign_code "$path"
     fi
@@ -222,8 +229,8 @@ archive_app() {
   echo "Archived app: $archive_zip"
 }
 
-sync_project_metadata
 if [[ "$skip_build" == false ]]; then
+  sync_project_metadata
   run_flutter_build
 fi
 

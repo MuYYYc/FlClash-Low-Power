@@ -68,7 +68,7 @@ mixin ActiveRefreshMixin<T extends StatefulWidget>
   void _releaseRefresh() {
     _cancelTimer();
     if (!_canRefresh || _pendingRefresh == null) return;
-    updateWhenRouteSettled(_runRefresh);
+    updateWhenRouteSettled(_runRefresh, key: _runRefresh);
   }
 
   void _runRefresh() {

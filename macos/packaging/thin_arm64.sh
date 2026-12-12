@@ -15,13 +15,13 @@ while IFS= read -r -d '' binary; do
     continue
   fi
 
+  if [[ "${binary##*/}" == libconcord_tsnet.dylib ]]; then
+    echo "Rebuild Concord for arm64; its Tailscale library must not change." >&2
+    exit 1
+  fi
+
   temp_path="${binary}.arm64"
   lipo "$binary" -thin arm64 -output "$temp_path"
   mv "$temp_path" "$binary"
   echo "Thinned x86_64 slice: $binary"
 done < <(find "$app_path/Contents" -type f -print0)
-
-# Thinning invalidates signatures on changed frameworks. The local release
-# configuration uses ad-hoc signing; distribution builds should sign again
-# with their configured Developer ID after this step.
-codesign --force --deep --sign - "$app_path"

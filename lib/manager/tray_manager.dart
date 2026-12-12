@@ -29,40 +29,28 @@ class _TrayManagerState extends ConsumerState<TrayManager> {
   void initState() {
     super.initState();
     _subscription = Tray.instance.events.listen(_handleTrayEvent);
-    ref.listenManual(trayStateProvider, (prev, next) {
-      if (system.isMacOS &&
-          prev != null &&
-          prev.isStart == next.isStart &&
-          prev.suspended == next.suspended &&
-          prev.tunEnable == next.tunEnable &&
-          prev.safeMode == next.safeMode &&
-          prev.monochromeTrayIcon == next.monochromeTrayIcon &&
-          prev.showTrayTitle == next.showTrayTitle) {
-        return;
-      }
-      if (prev != next) {
-        _requestUpdate();
-      }
-    });
+    ref.listenManual(trayStateProvider, (_, _) => _requestUpdate());
     ref.listenManual(loadedLocaleProvider, (prev, next) {
-      if (prev != null && prev != next) {
+      if (prev != null) {
         _requestUpdate();
       }
     });
+    if (trayPort?.listsGroups ?? false) {
+      ref.listenManual(trayDelaysProvider, (_, _) => _requestUpdate());
+    }
     if (system.isMacOS) {
-      ref.listenManual(trayTitleStateProvider, (prev, next) {
-        if (prev != next) {
-          _reportFailure(
-            appTray?.updateTitle(
-              showTrayTitle: next.showTrayTitle,
-              traffic: next.traffic,
-            ),
-          );
-        }
+      ref.listenManual(trayTitleStateProvider, (_, next) {
+        _reportFailure(
+          appTray?.updateTitle(
+            showTrayTitle: next.showTrayTitle,
+            traffic: next.traffic,
+          ),
+        );
       });
     }
   }
 
+  /// A delay test changes the menu per proxy, so updates in flight coalesce.
   void _requestUpdate() {
     if (_isUpdating) {
       _hasPendingUpdate = true;
@@ -103,18 +91,9 @@ class _TrayManagerState extends ConsumerState<TrayManager> {
   void _handleTrayEvent(TrayEvent event) {
     switch (event) {
       case TrayIconActivated():
-        _reportFailure(window?.show());
+        window?.show();
       case TrayMenuRequested():
-        final port = trayPort;
-        _reportFailure(switch (port) {
-          AppTray(isMacOS: true) => port.openMenu(
-            trayState: ref
-                .read(trayStateProvider)
-                .copyWith(groups: ref.read(currentGroupsStateProvider).value),
-            read: ref.read,
-          ),
-          _ => Tray.instance.openMenu(),
-        });
+        _reportFailure(Tray.instance.openMenu());
       case TrayMenuItemSelected():
         break;
     }

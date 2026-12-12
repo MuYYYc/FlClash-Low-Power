@@ -40,6 +40,13 @@ class AboutView extends ConsumerWidget {
     );
   }
 
+  Widget _repositoryLink(String title, String repo) => _buildLinkItem(
+    glyph: AppGlyphs.code,
+    title: title,
+    url: 'https://github.com/$repo',
+    label: 'github.com/$repo',
+  );
+
   Widget _buildLinkItem({
     required Glyph glyph,
     required String title,
@@ -119,23 +126,19 @@ class AboutView extends ConsumerWidget {
           generateSection(
             title: appLocalizations.more,
             items: [
-              _buildLinkItem(
-                glyph: AppGlyphs.code,
-                title: 'FlClash Low Power',
-                url: 'https://github.com/Muyu-Chen/FlClash-Low-Power',
-                label: 'Muyu-Chen/FlClash-Low-Power',
-              ),
-              _buildLinkItem(
-                glyph: AppGlyphs.code,
-                title: appLocalizations.project,
-                url: 'https://github.com/$repository',
-                label: 'github.com/$repository',
-              ),
+              _repositoryLink('FlClash Low Power', updateRepository),
+              _repositoryLink(appLocalizations.project, repository),
               _buildLinkItem(
                 glyph: AppGlyphs.cpu,
                 title: appLocalizations.core,
-                url: 'https://github.com/chen08209/Clash.Meta/tree/FlClash',
-                label: 'github.com/chen08209/Clash.Meta',
+                url: 'https://github.com/concord-net/concord',
+                label: 'github.com/concord-net/concord',
+              ),
+              _buildLinkItem(
+                glyph: AppGlyphs.layers,
+                title: appLocalizations.ui,
+                url: 'https://github.com/chen08209/prism_ui',
+                label: 'github.com/chen08209/prism_ui',
               ),
               _buildLinkItem(
                 glyph: AppGlyphs.send,

@@ -9,14 +9,12 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
-import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
-import 'package:riverpod/misc.dart' show ProviderListenable;
 import 'package:rust_api/tray.dart';
 
 import '../helpers/app_paths.dart';
@@ -50,6 +48,7 @@ TrayState _trayState({
   bool safeMode = false,
   Mode mode = Mode.rule,
   List<Group> groups = const [],
+  Map<String, String> selectedNames = const {},
   Map<HotAction, HotKeyAction> hotKeys = const {},
 }) {
   return TrayState(
@@ -60,7 +59,7 @@ TrayState _trayState({
     tunEnable: tunEnable,
     isStart: isStart,
     groups: groups,
-    selectedMap: const {},
+    selectedNames: selectedNames,
     showTrayTitle: showTrayTitle,
     monochromeTrayIcon: monochromeTrayIcon,
     safeMode: safeMode,
@@ -85,14 +84,7 @@ List<Map<String, Object?>> _items(TrayContent? content) {
 }
 
 Map<String, Object?> _item(TrayContent? content, String label) {
-  Iterable<Map<String, Object?>> walk(List<Map<String, Object?>> items) sync* {
-    for (final item in items) {
-      yield item;
-      yield* walk((item['items']! as List).cast<Map<String, Object?>>());
-    }
-  }
-
-  return walk(_items(content)).firstWhere((item) => item['label'] == label);
+  return _items(content).firstWhere((item) => item['label'] == label);
 }
 
 List<String> _labels(TrayContent? content) {
@@ -145,11 +137,7 @@ void main() {
   TrayContent? showCall() => host.lastShown;
 
   Future<void> update(TrayState trayState, {AppTray? on}) {
-    final target = on ?? tray;
-    if (target.isMacOS) {
-      return target.openMenu(trayState: trayState, read: container.read);
-    }
-    return target.update(
+    return (on ?? tray).update(
       trayState: trayState,
       traffic: const Traffic(),
       read: container.read,
@@ -166,7 +154,7 @@ void main() {
       await container.read(systemActionProvider.notifier).updateTray();
 
       expect(showCall(), isNotNull);
-      expect(_labels(showCall()), isEmpty);
+      expect(_labels(showCall()), contains(currentAppLocalizations.exit));
     },
   );
 
@@ -188,6 +176,29 @@ void main() {
     );
   });
 
+  test('SystemAction.updateTray logs a tray shown without its icon image, '
+      'with the reason', () async {
+    globalState.container = container;
+    trayPort = tray;
+    addTearDown(() => trayPort = null);
+    final wasAttached = globalState.isAttach;
+    globalState.isAttach = true;
+    addTearDown(() => globalState.isAttach = wasAttached);
+    host.imageMissing = 'status_2.png could not be loaded';
+
+    await container.read(systemActionProvider.notifier).updateTray();
+
+    expect(showCall(), isNotNull);
+    expect(
+      container
+          .read(logsProvider)
+          .list
+          .where((log) => log.logLevel == LogLevel.error)
+          .map((log) => log.payload),
+      contains(contains('status_2.png could not be loaded')),
+    );
+  });
+
   test('builds the stopped menu without the running-only toggles', () async {
     await update(_trayState());
 
@@ -196,8 +207,11 @@ void main() {
     expect(labels, isNot(contains(l10n.show)));
     expect(labels, contains(l10n.start));
     expect(labels, contains(l10n.more));
-    expect(labels, isNot(contains(l10n.autoLaunch)));
-    expect(_item(showCall(), l10n.copyEnvVar)['label'], l10n.copyEnvVar);
+    final more = _item(showCall(), l10n.more)['items'] as List;
+    expect(
+      more.map((item) => item['label']),
+      containsAll([l10n.autoLaunch, l10n.copyEnvVar]),
+    );
     expect(labels, contains(l10n.exit));
     expect(labels, isNot(contains(l10n.tun)));
     expect(labels, isNot(contains(l10n.systemProxy)));
@@ -222,7 +236,7 @@ void main() {
       expect(labels, contains(l10n.stop));
       expect(labels, contains(l10n.tun));
       expect(labels, contains(l10n.systemProxy));
-      expect(_item(showCall(), l10n.copyEnvVar)['label'], l10n.copyEnvVar);
+      expect(labels, contains(l10n.more));
     });
 
     test('names the mode in the tooltip and ships the safe icon', () async {
@@ -273,7 +287,10 @@ void main() {
       File('assets/images/tray/unix/status_3.png').readAsBytesSync(),
     );
     expect(
-      _item(showCall(), currentAppLocalizations.monochromeIcon)['checked'],
+      (_item(showCall(), currentAppLocalizations.more)['items'] as List)
+          .firstWhere(
+            (item) => item['label'] == currentAppLocalizations.monochromeIcon,
+          )['checked'],
       isFalse,
     );
   });
@@ -299,26 +316,19 @@ void main() {
     expect(first.first, 1024);
   });
 
-  test('group submenus carry their proxies as nested items', () async {
-    await update(
-      _trayState(
-        groups: [
-          const Group(
-            name: 'Proxy',
-            type: GroupType.Selector,
-            all: [Proxy(name: 'A', type: 'Direct')],
-          ),
-        ],
-      ),
+  test('macOS links to the proxies page without listing nodes', () async {
+    expect(tray.listsGroups, isFalse);
+    await update(_trayState(groups: [_proxyGroup]));
+    final l10n = currentAppLocalizations;
+    expect(_labels(showCall()), contains(l10n.traySwitchNode));
+    expect(
+      _items(
+        showCall(),
+      ).where((item) => item['type'] == 'submenu').map((item) => item['label']),
+      [l10n.more],
     );
-
-    final top = _items(showCall());
-    expect(top.map((item) => item['label']), isNot(contains('Proxy')));
-    final groups = _item(showCall(), currentAppLocalizations.traySwitchNode);
-    expect((groups['items'] as List).single, containsPair('label', 'Proxy'));
-    final submenu = _item(showCall(), 'Proxy');
-    final children = (submenu['items'] as List).cast<Map<String, Object?>>();
-    expect(children.map((item) => item['label']), contains('A'));
+    await update(_trayState());
+    expect(host.shown, hasLength(1));
   });
 
   test('shows each bound hotkey dimmed beside its entry', () async {
@@ -338,50 +348,13 @@ void main() {
 
     final l10n = currentAppLocalizations;
     final call = showCall();
-    expect(_labels(call), isNot(contains(l10n.show)));
     expect(_item(call, Mode.global.label)['detail'], '⌃⇧G');
     expect(_item(call, l10n.tun)['detail'], '⌃⇧T');
     expect(_item(call, l10n.exit), isNot(contains('detail')));
     expect(_item(call, Mode.rule.label), isNot(contains('detail')));
   });
 
-  test(
-    'group submenus show the delay of the selection and of each proxy',
-    () async {
-      container.dispose();
-      container = ProviderContainer(
-        overrides: [
-          selectedProxyNameProvider('Proxy').overrideWithValue('A'),
-          trayDelaysProvider.overrideWithValue({
-            'Proxy': {'A': 120, 'B': -1, 'C': -2},
-          }),
-        ],
-      );
-      const group = Group(
-        name: 'Proxy',
-        type: GroupType.Selector,
-        all: [
-          Proxy(name: 'A', type: 'Direct'),
-          Proxy(name: 'B', type: 'Direct'),
-          Proxy(name: 'C', type: 'Direct'),
-          Proxy(name: 'D', type: 'Direct'),
-        ],
-      );
-      await update(_trayState(groups: [group]));
-
-      final submenu = _item(showCall(), 'Proxy');
-      expect(submenu['detail'], '120');
-      final children = (submenu['items'] as List).cast<Map<String, Object?>>();
-      expect(children.map((item) => item['detail']), [
-        '120',
-        currentAppLocalizations.timeout,
-        currentAppLocalizations.delayFailed,
-        null,
-      ]);
-    },
-  );
-
-  test('a delay test entry follows the groups', () async {
+  test('More holds the delay test shortcut', () async {
     await update(
       _trayState(
         groups: [_proxyGroup],
@@ -399,26 +372,6 @@ void main() {
     expect(items.first['label'], HotAction.delayTest.label);
     expect(items.first['detail'], '⌃⇧D');
   });
-
-  test(
-    'closed macOS menus never read node delays or build node children',
-    () async {
-      var delayReads = 0;
-      T read<T>(ProviderListenable<T> provider) {
-        if (identical(provider, trayDelaysProvider)) delayReads++;
-        return container.read(provider);
-      }
-
-      final state = _trayState(groups: [_proxyGroup]);
-      await tray.update(trayState: state, traffic: const Traffic(), read: read);
-      expect(delayReads, 0);
-      expect(showCall()!.menu, isEmpty);
-      await tray.openMenu(trayState: state, read: read);
-      expect(delayReads, 1);
-      expect(host.openMenuCount, 1);
-      expect(_item(showCall(), 'Proxy')['items'], hasLength(3));
-    },
-  );
 
   group('a platform that is not macOS', () {
     late AppTray windows;

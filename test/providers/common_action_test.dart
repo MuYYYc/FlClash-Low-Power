@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:fl_clash/core/controller.dart';
-import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -14,17 +13,18 @@ import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
 
-class MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
+import '../helpers/core_mocks.dart';
 
 const runningVersion = '0.8.96';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late MockCoreHandlerInterface core;
+  late CoreMocks mocks;
+
+  setUp(() => mocks = coreMocks());
 
   setUpAll(() {
-    core = MockCoreHandlerInterface();
     globalState.packageInfo = PackageInfo(
       appName: 'FlClash',
       packageName: 'com.follow.clash',
@@ -33,13 +33,9 @@ void main() {
     );
   });
 
-  setUp(() => reset(core));
-
   ProviderContainer buildContainer() {
     final container = ProviderContainer(
-      overrides: [
-        coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
-      ],
+      overrides: [coreHandlerProvider.overrideWithValue(mocks.controller)],
     );
     addTearDown(container.dispose);
     return container;
@@ -78,20 +74,49 @@ void main() {
     });
   });
 
-  group('CommonAction.updateTraffic', () {
-    test('records the sampled traffic and the running total', () async {
+  group('CommonAction.setTrafficFeed', () {
+    late StreamController<TrafficSample> feed;
+
+    ProviderContainer buildFeedContainer({bool connected = true}) {
       final container = buildContainer();
+      container.read(commonActionProvider);
+      if (connected) {
+        container.read(coreStatusProvider.notifier).value =
+            CoreStatus.connected;
+      }
+      return container;
+    }
+
+    void stubFeed() {
+      when(
+        () => mocks.api.watchTraffic(
+          intervalMs: any(named: 'intervalMs'),
+          onlyProxy: any(named: 'onlyProxy'),
+          changesOnly: any(named: 'changesOnly'),
+        ),
+      ).thenAnswer((_) => feed.stream);
+    }
+
+    setUp(() {
+      feed = StreamController<TrafficSample>.broadcast();
+      stubFeed();
+    });
+
+    tearDown(() => feed.close());
+
+    test('records the sampled traffic and the running total', () async {
+      final container = buildFeedContainer();
       container
           .read(appSettingProvider.notifier)
           .update((state) => state.copyWith(onlyStatisticsProxy: true));
-      when(
-        () => core.getTraffic(true),
-      ).thenAnswer((_) async => const Traffic(up: 10, down: 20));
-      when(
-        () => core.getTotalTraffic(true),
-      ).thenAnswer((_) async => const Traffic(up: 100, down: 200));
 
-      await container.read(commonActionProvider.notifier).updateTraffic();
+      container
+          .read(commonActionProvider.notifier)
+          .setTrafficFeed(TrafficFeed.everySecond);
+      feed.add(
+        const TrafficSample(up: 10, down: 20, totalUp: 100, totalDown: 200),
+      );
+      await pumpEventQueue();
 
       expect(container.read(trafficsProvider).list.last.up, 10);
       expect(container.read(trafficsProvider).list.last.down, 20);
@@ -99,280 +124,119 @@ void main() {
         container.read(totalTrafficProvider),
         const Traffic(up: 100, down: 200),
       );
-      verify(() => core.getTraffic(true)).called(1);
-      verify(() => core.getTotalTraffic(true)).called(1);
+      verify(
+        () => mocks.api.watchTraffic(
+          intervalMs: 1000,
+          onlyProxy: true,
+          changesOnly: false,
+        ),
+      ).called(1);
     });
 
-    test('a current-only sample leaves the total untouched', () async {
-      final container = buildContainer();
-      final before = container.read(totalTrafficProvider);
-      when(
-        () => core.getTraffic(any()),
-      ).thenAnswer((_) async => const Traffic(up: 1, down: 2));
+    test('does not subscribe while the core is not connected', () async {
+      final container = buildFeedContainer(connected: false);
 
-      await container
+      container
           .read(commonActionProvider.notifier)
-          .updateTraffic(includeTotal: false);
+          .setTrafficFeed(TrafficFeed.everySecond);
+      await pumpEventQueue();
 
-      expect(container.read(trafficsProvider).list.last.up, 1);
-      expect(container.read(totalTrafficProvider), before);
-      verifyNever(() => core.getTotalTraffic(any()));
+      expect(feed.hasListener, isFalse);
+
+      container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+      await pumpEventQueue();
+
+      expect(feed.hasListener, isTrue);
     });
 
-    test(
-      'a full sample adds a total read to an in-flight current read',
-      () async {
-        final container = buildContainer();
-        final current = Completer<Traffic>();
-        when(() => core.getTraffic(any())).thenAnswer((_) => current.future);
-        when(
-          () => core.getTotalTraffic(any()),
-        ).thenAnswer((_) async => const Traffic(up: 100));
-        final action = container.read(commonActionProvider.notifier);
-
-        final hidden = action.updateTraffic(includeTotal: false);
-        await action.updateTraffic();
-
-        expect(container.read(totalTrafficProvider), const Traffic(up: 100));
-        verify(() => core.getTraffic(any())).called(1);
-        verify(() => core.getTotalTraffic(any())).called(1);
-        current.complete(const Traffic(up: 1));
-        await hidden;
-        expect(container.read(trafficsProvider).list.last.up, 1);
-      },
-    );
-
-    test('a slow total read does not hold up later current samples', () async {
-      final container = buildContainer();
-      final total = Completer<Traffic>();
-      when(
-        () => core.getTraffic(any()),
-      ).thenAnswer((_) async => const Traffic(up: 1));
-      when(() => core.getTotalTraffic(any())).thenAnswer((_) => total.future);
+    test('ends the subscription when the feed is turned off', () async {
+      final container = buildFeedContainer();
       final action = container.read(commonActionProvider.notifier);
 
-      final first = action.updateTraffic();
-      await Future<void>.delayed(Duration.zero);
-      await action.updateTraffic();
+      action.setTrafficFeed(TrafficFeed.everySecond);
+      await pumpEventQueue();
+      expect(feed.hasListener, isTrue);
 
-      verify(() => core.getTraffic(any())).called(2);
-      verify(() => core.getTotalTraffic(any())).called(1);
-      total.complete(const Traffic(up: 100));
-      await first;
+      action.setTrafficFeed(TrafficFeed.off);
+      await pumpEventQueue();
+      expect(feed.hasListener, isFalse);
     });
 
-    test(
-      'a fresh sample waits for in-flight reads then samples again',
-      () async {
-        final container = buildContainer();
-        final current = Completer<Traffic>();
-        final total = Completer<Traffic>();
-        when(() => core.getTraffic(any())).thenAnswer((_) => current.future);
-        when(() => core.getTotalTraffic(any())).thenAnswer((_) => total.future);
-        final action = container.read(commonActionProvider.notifier);
-
-        final first = action.updateTraffic();
-        final fresh = action.updateTraffic(fresh: true);
-        current.complete(const Traffic(up: 1));
-        await Future<void>.delayed(Duration.zero);
-        verify(() => core.getTraffic(any())).called(1);
-        verify(() => core.getTotalTraffic(any())).called(1);
-        when(
-          () => core.getTraffic(any()),
-        ).thenAnswer((_) async => const Traffic(up: 2));
-        when(
-          () => core.getTotalTraffic(any()),
-        ).thenAnswer((_) async => const Traffic(up: 200));
-        total.complete(const Traffic(up: 100));
-        await Future.wait([first, fresh]);
-
-        verify(() => core.getTraffic(any())).called(1);
-        verify(() => core.getTotalTraffic(any())).called(1);
-        expect(container.read(trafficsProvider).list.last.up, 2);
-        expect(container.read(totalTrafficProvider), const Traffic(up: 200));
-      },
-    );
-
-    for (final pendingTotal in [false, true]) {
-      test(
-        'a fresh current-only sample ignores a pending total: $pendingTotal',
-        () async {
-          final container = buildContainer();
-          final current = Completer<Traffic>();
-          final total = Completer<Traffic>();
-          when(() => core.getTraffic(any())).thenAnswer((_) => current.future);
-          when(
-            () => core.getTotalTraffic(any()),
-          ).thenAnswer((_) => total.future);
-          final action = container.read(commonActionProvider.notifier);
-          final old = action.updateTraffic(includeTotal: pendingTotal);
-          var completed = false;
-          final fresh = action
-              .updateTraffic(includeTotal: false, fresh: true)
-              .then((_) => completed = true);
-          when(
-            () => core.getTraffic(any()),
-          ).thenAnswer((_) async => const Traffic(up: 2));
-
-          current.complete(const Traffic(up: 1));
-          await Future<void>.delayed(Duration.zero);
-          final completedBeforeTotal = completed;
-          total.complete(const Traffic(up: 100));
-          await Future.wait([old, fresh]);
-
-          expect(completedBeforeTotal, isTrue);
-          expect(container.read(trafficsProvider).list.last.up, 2);
-          verify(() => core.getTraffic(any())).called(2);
-          if (pendingTotal) {
-            verify(() => core.getTotalTraffic(any())).called(1);
-          } else {
-            verifyNever(() => core.getTotalTraffic(any()));
-          }
-        },
-      );
-    }
-
-    test('concurrent fresh callers wait for their shared new sample', () async {
-      final container = buildContainer();
-      final oldCurrent = Completer<Traffic>();
-      final oldTotal = Completer<Traffic>();
-      final newCurrent = Completer<Traffic>();
-      final newTotal = Completer<Traffic>();
-      when(() => core.getTraffic(any())).thenAnswer((_) => oldCurrent.future);
-      when(
-        () => core.getTotalTraffic(any()),
-      ).thenAnswer((_) => oldTotal.future);
-      final action = container.read(commonActionProvider.notifier);
-      final old = action.updateTraffic();
-      var firstCompleted = false;
-      var secondCompleted = false;
-      final first = action.updateTraffic(fresh: true).then((_) {
-        firstCompleted = true;
-      });
-      final second = action.updateTraffic(fresh: true).then((_) {
-        secondCompleted = true;
-      });
-      when(() => core.getTraffic(any())).thenAnswer((_) => newCurrent.future);
-      when(
-        () => core.getTotalTraffic(any()),
-      ).thenAnswer((_) => newTotal.future);
-
-      oldCurrent.complete(const Traffic(up: 1));
-      oldTotal.complete(const Traffic(up: 100));
-      await old;
-      await Future<void>.delayed(Duration.zero);
-
-      verify(() => core.getTraffic(any())).called(2);
-      verify(() => core.getTotalTraffic(any())).called(2);
-      expect(firstCompleted, isFalse);
-      expect(secondCompleted, isFalse);
-      newCurrent.complete(const Traffic(up: 2));
-      await Future<void>.delayed(Duration.zero);
-      expect(firstCompleted, isFalse);
-      expect(secondCompleted, isFalse);
-      newTotal.complete(const Traffic(up: 200));
-      await Future.wait([first, second]);
-      expect(container.read(totalTrafficProvider), const Traffic(up: 200));
-    });
-
-    test('disposal drops pending results and a waiting fresh sample', () async {
-      final container = buildContainer();
-      final current = Completer<Traffic>();
-      final total = Completer<Traffic>();
-      when(() => core.getTraffic(any())).thenAnswer((_) => current.future);
-      when(() => core.getTotalTraffic(any())).thenAnswer((_) => total.future);
+    test('turning the feed on twice subscribes once', () async {
+      final container = buildFeedContainer();
       final action = container.read(commonActionProvider.notifier);
 
-      final first = action.updateTraffic();
-      final fresh = action.updateTraffic(fresh: true);
-      container.dispose();
-      current.complete(const Traffic(up: 1));
-      total.complete(const Traffic(up: 100));
-      await expectLater(Future.wait([first, fresh]), completes);
+      action
+        ..setTrafficFeed(TrafficFeed.everySecond)
+        ..setTrafficFeed(TrafficFeed.everySecond);
 
-      verify(() => core.getTraffic(any())).called(1);
-      verify(() => core.getTotalTraffic(any())).called(1);
+      verify(
+        () => mocks.api.watchTraffic(
+          intervalMs: any(named: 'intervalMs'),
+          onlyProxy: any(named: 'onlyProxy'),
+          changesOnly: any(named: 'changesOnly'),
+        ),
+      ).called(1);
     });
 
-    test('swallows a core failure and leaves the total untouched', () async {
-      final container = buildContainer();
+    test('a feed of changes asks for changed samples only, and moving '
+        'between feeds subscribes again', () async {
+      final container = buildFeedContainer();
+      final action = container.read(commonActionProvider.notifier);
+
+      action.setTrafficFeed(TrafficFeed.changesOnly);
+      verify(
+        () => mocks.api.watchTraffic(
+          intervalMs: 1000,
+          onlyProxy: any(named: 'onlyProxy'),
+          changesOnly: true,
+        ),
+      ).called(1);
+
+      action.setTrafficFeed(TrafficFeed.everySecond);
+      verify(
+        () => mocks.api.watchTraffic(
+          intervalMs: 1000,
+          onlyProxy: any(named: 'onlyProxy'),
+          changesOnly: false,
+        ),
+      ).called(1);
+      await pumpEventQueue();
+      expect(feed.hasListener, isTrue);
+    });
+
+    test('resubscribes with the new filter when it changes', () async {
+      final container = buildFeedContainer();
+      container
+          .read(commonActionProvider.notifier)
+          .setTrafficFeed(TrafficFeed.everySecond);
+
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(onlyStatisticsProxy: true));
+
+      verify(
+        () => mocks.api.watchTraffic(
+          intervalMs: 1000,
+          onlyProxy: true,
+          changesOnly: false,
+        ),
+      ).called(1);
+    });
+
+    test('keeps the total untouched when the feed fails', () async {
+      final container = buildFeedContainer();
       final before = container.read(totalTrafficProvider);
-      when(() => core.getTraffic(any())).thenThrow(StateError('core down'));
+      container
+          .read(commonActionProvider.notifier)
+          .setTrafficFeed(TrafficFeed.everySecond);
 
-      await expectLater(
-        container.read(commonActionProvider.notifier).updateTraffic(),
-        completes,
-      );
+      feed.addError(StateError('core down'));
+      await pumpEventQueue();
+
       expect(container.read(totalTrafficProvider), before);
+      expect(feed.hasListener, isTrue);
     });
-
-    test('does not record a total when only the total call fails', () async {
-      final container = buildContainer();
-      final before = container.read(totalTrafficProvider);
-      when(
-        () => core.getTraffic(any()),
-      ).thenAnswer((_) async => const Traffic(up: 1, down: 2));
-      when(() => core.getTotalTraffic(any())).thenThrow(StateError('boom'));
-
-      await container.read(commonActionProvider.notifier).updateTraffic();
-
-      expect(container.read(trafficsProvider).list.last.up, 1);
-      expect(container.read(totalTrafficProvider), before);
-    });
-
-    test(
-      'a failed query releases its in-flight guard for the next sample',
-      () async {
-        final container = buildContainer();
-        when(
-          () => core.getTraffic(any()),
-        ).thenThrow(StateError('current failed'));
-        when(
-          () => core.getTotalTraffic(any()),
-        ).thenThrow(StateError('total failed'));
-        final action = container.read(commonActionProvider.notifier);
-        await action.updateTraffic();
-        when(
-          () => core.getTraffic(any()),
-        ).thenAnswer((_) async => const Traffic(up: 1));
-        when(
-          () => core.getTotalTraffic(any()),
-        ).thenAnswer((_) async => const Traffic(up: 100));
-
-        await action.updateTraffic();
-
-        expect(container.read(trafficsProvider).list.last.up, 1);
-        expect(container.read(totalTrafficProvider), const Traffic(up: 100));
-        verify(() => core.getTraffic(any())).called(2);
-        verify(() => core.getTotalTraffic(any())).called(2);
-      },
-    );
-
-    test(
-      'drops concurrent in-flight updates while one is in progress',
-      () async {
-        final container = buildContainer();
-        final completer = Completer<Traffic>();
-        when(() => core.getTraffic(any())).thenAnswer((_) => completer.future);
-        when(
-          () => core.getTotalTraffic(any()),
-        ).thenAnswer((_) => completer.future);
-
-        final first = container
-            .read(commonActionProvider.notifier)
-            .updateTraffic();
-        final second = container
-            .read(commonActionProvider.notifier)
-            .updateTraffic();
-
-        await expectLater(second, completes);
-        completer.complete(const Traffic(up: 5, down: 10));
-        await first;
-
-        verify(() => core.getTraffic(any())).called(1);
-        verify(() => core.getTotalTraffic(any())).called(1);
-      },
-    );
   });
 
   group('CommonAction.autoCheckUpdate', () {
