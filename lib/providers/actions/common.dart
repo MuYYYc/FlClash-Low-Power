@@ -68,6 +68,9 @@ class CommonAction extends _$CommonAction {
     if (_trafficFeed == feed) {
       return;
     }
+    if (_trafficFeed == TrafficFeed.changesOnly) {
+      ref.read(trayTrafficProvider.notifier).flush();
+    }
     _trafficFeed = feed;
     _syncTrafficFeed();
   }
@@ -90,6 +93,10 @@ class CommonAction extends _$CommonAction {
         )
         .listen(
           (sample) {
+            if (_trafficFeed == TrafficFeed.changesOnly) {
+              ref.read(trayTrafficProvider.notifier).record(sample);
+              return;
+            }
             ref
                 .read(trafficsProvider.notifier)
                 .addTraffic(trafficOf(sample.up, sample.down));

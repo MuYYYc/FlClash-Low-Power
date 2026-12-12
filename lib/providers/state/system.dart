@@ -229,6 +229,39 @@ TrayDelays trayDelays(Ref ref) {
   return TrayDelays(urlOf: urlOf, byUrl: byUrl);
 }
 
+@Riverpod(keepAlive: true)
+class TrayTraffic extends _$TrayTraffic {
+  final _pending = FixedList<Traffic>(trafficSampleLength);
+  TrafficSample? _last;
+
+  @override
+  Traffic? build() => null;
+
+  void record(TrafficSample sample) {
+    final speed = trafficOf(sample.up, sample.down);
+    _pending.add(speed);
+    _last = sample;
+    state = speed;
+  }
+
+  void flush() {
+    final last = _last;
+    if (last == null) {
+      return;
+    }
+    ref
+        .read(trafficsProvider.notifier)
+        .update((history) => history.appendAll(_pending.list));
+    ref.read(totalTrafficProvider.notifier).value = trafficOf(
+      last.totalUp,
+      last.totalDown,
+    );
+    _pending.clear();
+    _last = null;
+    state = null;
+  }
+}
+
 @riverpod
 TrayTitleState trayTitleState(Ref ref) {
   final showTrayTitle = ref.watch(
@@ -237,9 +270,15 @@ TrayTitleState trayTitleState(Ref ref) {
   if (!showTrayTitle) {
     return const TrayTitleState(showTrayTitle: false, traffic: Traffic());
   }
-  final traffic = ref.watch(
-    trafficsProvider.select((state) => state.list.safeLast(const Traffic())),
-  );
+  final traffic =
+      ref.watch(trayTrafficProvider) ??
+      ref.watch<Traffic>(
+        trafficsProvider.select(
+          (history) => history.length == 0
+              ? const Traffic()
+              : history[history.length - 1],
+        ),
+      );
   return TrayTitleState(showTrayTitle: true, traffic: traffic);
 }
 

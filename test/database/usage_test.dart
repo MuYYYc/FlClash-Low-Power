@@ -30,6 +30,7 @@ UsageSample _sample(
 
 class _CountBatches extends QueryInterceptor {
   var batches = 0;
+  var writes = 0;
 
   @override
   Future<void> runBatched(
@@ -37,6 +38,7 @@ class _CountBatches extends QueryInterceptor {
     BatchedStatements statements,
   ) {
     batches++;
+    writes += statements.arguments.length;
     return super.runBatched(executor, statements);
   }
 }
@@ -89,6 +91,31 @@ void main() {
       (name: 'HK', up: 2, down: 4),
       (name: 'DIRECT', up: 1, down: 2),
     ]);
+  });
+
+  test('one hourly write per route kind across five slices', () async {
+    final counting = _CountBatches();
+    await database.close();
+    database = UsageDatabase(NativeDatabase.memory().interceptWith(counting));
+    final samples = [
+      for (var i = 0; i < 1000; i++)
+        _sample(first, host: 'h$i.test', direct: i.isEven, up: i, down: 1),
+    ];
+    await database.ingest(1, samples);
+    await database.ingest(1, samples);
+    expect(await database.hours(20260301), {
+      23: const UsageSum(
+        proxyUp: 250000,
+        directUp: 249500,
+        proxyDown: 500,
+        directDown: 500,
+      ),
+    });
+    expect(
+      await database.nameCount(UsageDimension.host, 20260301, 20260301),
+      1000,
+    );
+    expect((counting.batches, counting.writes), (5, 1002));
   });
 
   test('days and rankings follow the local day of the slot', () async {

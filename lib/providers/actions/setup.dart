@@ -331,6 +331,7 @@ class SetupAction extends _$SetupAction
   }
 
   Future<void> _resetTraffic() {
+    ref.invalidate(trayTrafficProvider);
     ref.read(trafficsProvider.notifier).clear();
     ref.read(totalTrafficProvider.notifier).value = const Traffic();
     return resetCoreTraffic().catchError((Object error) {

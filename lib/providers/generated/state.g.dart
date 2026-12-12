@@ -255,6 +255,58 @@ final class TrayDelaysProvider
 
 String _$trayDelaysHash() => r'023fc43e87e1610882238ab5781dcdbcd3ec9bed';
 
+@ProviderFor(TrayTraffic)
+final trayTrafficProvider = TrayTrafficProvider._();
+
+final class TrayTrafficProvider
+    extends $NotifierProvider<TrayTraffic, Traffic?> {
+  TrayTrafficProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'trayTrafficProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$trayTrafficHash();
+
+  @$internal
+  @override
+  TrayTraffic create() => TrayTraffic();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(Traffic? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<Traffic?>(value),
+    );
+  }
+}
+
+String _$trayTrafficHash() => r'4f3db87df1076d3e4eecdf4a7ddebea727cdebd4';
+
+abstract class _$TrayTraffic extends $Notifier<Traffic?> {
+  Traffic? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<Traffic?, Traffic?>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<Traffic?, Traffic?>,
+              Traffic?,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(trayTitleState)
 final trayTitleStateProvider = TrayTitleStateProvider._();
 
@@ -294,7 +346,7 @@ final class TrayTitleStateProvider
   }
 }
 
-String _$trayTitleStateHash() => r'e71d9698378dad85d9002abc6142e7fe69fb95c9';
+String _$trayTitleStateHash() => r'23f5cfaf79db515ad7b50f8a6a9b5029bb4ace49';
 
 @ProviderFor(getHotKeyAction)
 final getHotKeyActionProvider = GetHotKeyActionFamily._();

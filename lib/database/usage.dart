@@ -48,6 +48,9 @@ class UsageSample {
 
 typedef UsageStored = ({int id, List<UsageSample> samples});
 
+typedef _HourTotals =
+    Map<({int day, int hour, bool direct}), ({int up, int down})>;
+
 /// A calendar day as `yyyymmdd`, in the zone the traffic was recorded in.
 int usageDay(DateTime time) => time.year * 10000 + time.month * 100 + time.day;
 
@@ -192,11 +195,25 @@ class UsageDatabase extends _$UsageDatabase {
       var latest = 0;
       for (final batch in added) {
         final samples = batch.samples;
+        final hours = _HourTotals();
         for (var from = 0; from < samples.length; from += usageIngestSlice) {
-          final slice = samples.skip(from).take(usageIngestSlice);
+          final end = min(from + usageIngestSlice, samples.length);
           await this.batch((writes) {
-            for (final sample in slice) {
-              final day = _add(writes, sample);
+            for (var i = from; i < end; i++) {
+              final sample = samples[i];
+              final time = sample.slot.toLocal();
+              final day = usageDay(time);
+              final key = (day: day, hour: time.hour, direct: sample.direct);
+              final prior = hours[key];
+              hours[key] = (
+                up: (prior?.up ?? 0) + sample.up,
+                down: (prior?.down ?? 0) + sample.down,
+              );
+              _addRecord(writes, sample, day);
+              if (hours.length == usageIngestSlice || i == samples.length - 1) {
+                _addHours(writes, hours);
+                hours.clear();
+              }
               earliest = min(earliest ?? day, day);
               latest = max(latest, day);
             }
@@ -208,25 +225,30 @@ class UsageDatabase extends _$UsageDatabase {
     });
   }
 
-  int _add(Batch writes, UsageSample sample) {
-    final time = sample.slot.toLocal();
-    final day = usageDay(time);
+  void _addHours(Batch writes, _HourTotals hours) {
+    hours.forEach((key, bytes) {
+      writes.insert(
+        usageHours,
+        UsageHoursCompanion.insert(
+          day: key.day,
+          hour: key.hour,
+          direct: key.direct,
+          up: bytes.up,
+          down: bytes.down,
+        ),
+        onConflict: DoUpdate<$UsageHoursTable, UsageHourRow>(
+          (old) => UsageHoursCompanion.custom(
+            up: old.up + Constant(bytes.up),
+            down: old.down + Constant(bytes.down),
+          ),
+        ),
+      );
+    });
+  }
+
+  void _addRecord(Batch writes, UsageSample sample, int day) {
     final up = Constant(sample.up);
     final down = Constant(sample.down);
-    writes.insert(
-      usageHours,
-      UsageHoursCompanion.insert(
-        day: day,
-        hour: time.hour,
-        direct: sample.direct,
-        up: sample.up,
-        down: sample.down,
-      ),
-      onConflict: DoUpdate<$UsageHoursTable, UsageHourRow>(
-        (old) =>
-            UsageHoursCompanion.custom(up: old.up + up, down: old.down + down),
-      ),
-    );
     writes.insert(
       usageRecords,
       UsageRecordsCompanion.insert(
@@ -246,7 +268,6 @@ class UsageDatabase extends _$UsageDatabase {
         ),
       ),
     );
-    return day;
   }
 
   Future<bool> recorded() async =>

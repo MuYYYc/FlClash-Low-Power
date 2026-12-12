@@ -7,6 +7,7 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
+import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -204,6 +205,81 @@ void main() {
       await pumpEventQueue();
       expect(feed.hasListener, isTrue);
     });
+
+    test(
+      'tray-only updates preserve the last 30 samples without publishing the chart',
+      () async {
+        final container = buildFeedContainer();
+        final action = container.read(commonActionProvider.notifier);
+        container
+            .read(appSettingProvider.notifier)
+            .update((state) => state.copyWith(showTrayTitle: true));
+        var charts = 0;
+        var totals = 0;
+        var titles = 0;
+        container.listen(trafficsProvider, (_, _) => charts++);
+        container.listen(totalTrafficProvider, (_, _) => totals++);
+        container.listen(trayTitleStateProvider, (_, _) => titles++);
+        action.setTrafficFeed(TrafficFeed.changesOnly);
+        for (var i = 1; i <= 120; i++) {
+          feed.add(
+            TrafficSample(
+              up: i,
+              down: 2 * i,
+              totalUp: i * 10,
+              totalDown: i * 20,
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(container.read(trayTitleStateProvider).traffic.up, i);
+        }
+        await pumpEventQueue();
+        expect((charts, totals, titles), (0, 0, 120));
+        action.setTrafficFeed(TrafficFeed.everySecond);
+        expect((charts, totals), (1, 1));
+        expect(
+          container.read(trafficsProvider).list.map((t) => t.up),
+          List.generate(30, (i) => 91 + i),
+        );
+        expect(
+          container.read(totalTrafficProvider),
+          const Traffic(up: 1200, down: 2400),
+        );
+        expect(container.read(trayTitleStateProvider).traffic.up, 120);
+      },
+    );
+
+    test(
+      'turning the feed off keeps short tray history exactly once',
+      () async {
+        final container = buildFeedContainer();
+        final action = container.read(commonActionProvider.notifier);
+        container
+            .read(trafficsProvider.notifier)
+            .addTraffic(const Traffic(up: 1));
+        action.setTrafficFeed(TrafficFeed.changesOnly);
+        feed.add(const TrafficSample(up: 2, down: 3, totalUp: 4, totalDown: 5));
+        await pumpEventQueue();
+        action
+          ..setTrafficFeed(TrafficFeed.off)
+          ..setTrafficFeed(TrafficFeed.changesOnly)
+          ..setTrafficFeed(TrafficFeed.everySecond);
+        expect(container.read(trafficsProvider).list.map((t) => t.up), [1, 2]);
+        expect(
+          container.read(totalTrafficProvider),
+          const Traffic(up: 4, down: 5),
+        );
+        feed.add(
+          const TrafficSample(up: 4, down: 5, totalUp: 8, totalDown: 10),
+        );
+        await pumpEventQueue();
+        expect(container.read(trafficsProvider).list.map((t) => t.up), [
+          1,
+          2,
+          4,
+        ]);
+      },
+    );
 
     test('resubscribes with the new filter when it changes', () async {
       final container = buildFeedContainer();
