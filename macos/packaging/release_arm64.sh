@@ -127,8 +127,6 @@ sync_project_metadata() {
     "$project_dir/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme"
   perl -0pi -e "s|FlClash_Muyu\\.app|$app_name.app|g; s|FlClash\\.app|$app_name.app|g; s|INFOPLIST_KEY_CFBundleDisplayName = FlClash_Muyu;|INFOPLIST_KEY_CFBundleDisplayName = $app_name;|g; s|INFOPLIST_KEY_CFBundleDisplayName = FlClash;|INFOPLIST_KEY_CFBundleDisplayName = $app_name;|g" \
     "$project_dir/macos/Runner.xcodeproj/project.pbxproj"
-  perl -0pi -e "s|^app_name: .*$|app_name: '$app_name'|m" \
-    "$project_dir/distribute_options.yaml"
   perl -0pi -e "s|^title: .*$|title: $app_name|m; s|path: FlClash_Muyu\\.app|path: $app_name.app|g; s|path: FlClash\\.app|path: $app_name.app|g" \
     "$project_dir/macos/packaging/dmg/make_config.yaml"
 }
@@ -142,7 +140,10 @@ run_flutter_build() {
     --dart-define=APP_ENV=stable
   )
 
-  if [[ -x "$project_dir/.fvm/flutter_sdk/bin/flutter" ]]; then
+  if [[ -n "${FLCLASH_FLUTTER_BIN:-}" ]]; then
+    [[ -x "$FLCLASH_FLUTTER_BIN" ]] || fail 'FLCLASH_FLUTTER_BIN is not executable'
+    flutter_command=("$FLCLASH_FLUTTER_BIN")
+  elif [[ -x "$project_dir/.fvm/flutter_sdk/bin/flutter" ]]; then
     flutter_command=("$project_dir/.fvm/flutter_sdk/bin/flutter")
   elif command -v fvm >/dev/null 2>&1; then
     flutter_command=(fvm flutter)

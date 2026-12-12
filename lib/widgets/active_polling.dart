@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -28,8 +29,7 @@ mixin ActivePollingMixin<T extends StatefulWidget>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
-    _isForeground =
-        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
+    _isForeground = _isVisible(lifecycleState);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _syncPolling();
@@ -49,19 +49,34 @@ mixin ActivePollingMixin<T extends StatefulWidget>
       return;
     }
     _isPageActive = isPageActive;
-    _syncPolling();
+    if (!isPageActive) {
+      stopPolling();
+      return;
+    }
+    // A poll starts synchronously, so one that finishes at once would change
+    // state the tree is still building from.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _syncPolling();
+      }
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    final isForeground = state == AppLifecycleState.resumed;
+    final isForeground = _isVisible(state);
     if (_isForeground == isForeground) {
       return;
     }
     _isForeground = isForeground;
     _syncPolling();
   }
+
+  bool _isVisible(AppLifecycleState? state) =>
+      state == null ||
+      state == AppLifecycleState.resumed ||
+      (Platform.isMacOS && state == AppLifecycleState.inactive);
 
   @override
   void dispose() {
@@ -162,8 +177,7 @@ class _TickBuilderState extends State<TickBuilder>
     });
   }
 
-  // Resuming restarts the interval, so a desktop window that loses focus more
-  // often than that would otherwise never tick.
+  // Resuming restarts the interval; show the elapsed change before it ticks.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final couldPoll = canPoll;

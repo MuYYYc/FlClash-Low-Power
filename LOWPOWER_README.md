@@ -1,6 +1,6 @@
 # FlClash Low-Power
 
-FlClash 低功耗 Fork，基于 [chen08209/FlClash](https://github.com/chen08209/FlClash) v0.9.3，面向 macOS 长时间后台运行优化。
+FlClash 低功耗 Fork，基于 [FlClash v0.9.5 正式版](https://github.com/concord-net/FlClash/releases/tag/v0.9.5)，面向 macOS 长时间后台运行优化。
 
 ## 合入的 PR
 
@@ -8,7 +8,9 @@ FlClash 低功耗 Fork，基于 [chen08209/FlClash](https://github.com/chen08209
 |------|------|
 | #2201 | 托盘标题去重，关闭网速时取消流量订阅 |
 | #2186 部分 | 隐藏窗口暂停每秒核心 IPC + 流量日志静默 |
-| #1826 | 点击托盘图标切换显示/隐藏 |
+| #1826 | 原为点击托盘切换显示/隐藏；现为左键显示／聚焦、右键打开菜单 |
+| #2817 | 托盘网速文字随非活动显示器的菜单栏变暗 |
+| #2879 | Windows 热点走 TUN，仅在管理热点时持续检查 |
 | #2237 | TUN `auto-detect-interface` JSON 序列化修复 |
 | #2238 | 关闭 IPv6 时清除 TUN IPv6 地址 |
 | #2170 | 取消 99 小时运行时间上限 |
@@ -18,7 +20,11 @@ FlClash 低功耗 Fork，基于 [chen08209/FlClash](https://github.com/chen08209
 | 内容 |
 |------|
 | 停止代理后延迟 10 秒再清流量（可确认本次流量后再归零） |
-| 低功耗定时器检查：窗口隐藏 + 关闭网速 → 跳过每秒 core IPC |
+| 完全看不见才停界面刷新，窗口露出一角或只失去焦点仍刷新 |
+| 亮屏但窗口不可见时，只为已开启的托盘网速查询即时流量；锁屏／熄屏连这项也停 |
+| 右键菜单把节点和低频操作收入子菜单，关闭时不构建节点菜单 |
+| 请求、日志和 DNS 保持采集，隐藏时停止展示刷新；有界历史使用环形缓冲 |
+| 分组复用已解码代理、避免 REALITY short-id 配置重复解析 |
 | `resetTraffic` 全链路 async，防止重启时异步竞态 |
 | Provider dispose 时取消定时器 |
 | 关于页显示 Low Power · Muyu，并链接到本分支 |
@@ -42,7 +48,7 @@ Muyu-Chen/FlClash-Low-Power (fork):
 
 ```bash
 git fetch origin --tags
-git merge origin/main
+git merge v0.9.5
 git submodule update --init --recursive
 flutter pub get
 dart run build_runner build --delete-conflicting-outputs
@@ -51,18 +57,15 @@ dart run tool/test.dart
 bash macos/packaging/release_arm64.sh
 ```
 
-v0.9.1 上游已提供隐藏窗口暂停轮询、托盘标题去重、连接网速稳定排序及表格列排序；本分支沿用这些实现。
-停止后保留流量 10 秒、macOS 托盘点击切换及 Apple Silicon 打包由本分支保留。
-
-v0.9.3 使用上游的新 Core 协议、prism_ui 和合并后的连接/请求页面，不维护旧协议或旧页面。
-本分支额外保留日志、请求、DNS 和仪表盘的隐藏展示刷新暂停、历史记录环形缓冲、流量调用日志静默、
-Windows 热点共享以及菜单栏文字随系统变暗。记录采集不随页面隐藏停止。
-更新检查和下载使用本 fork 的 release，避免更新回上游原版；macOS 仍由 release 页面手动下载。
+沿用上游新请求页、界面性能优化、原生窗口层与 TUN 修复，不恢复旧连接页或旧平台插件。
+托盘标题去重、失败可重试与模板图淡化适配到 Rust 托盘。检查和下载使用本 fork 的 release；
+macOS 仍由 release 页面手动下载，不在应用内替换安装。独立 Core 的 DOMAIN-SUFFIX 优化只留本地，
+更新子模块前要单独保留其源码改动和测试。
 升级后运行完整回归，实际离电功耗另行测量，不由测试通过推断。
 
 ## 编译
 
-需要 Xcode + Flutter 3.47.2 以上（本机固定 3.47.7）+ Go 1.27 + Rust 1.99 以上。macOS 插件使用 Swift Package Manager。
+需要 Xcode、Flutter 3.50.1（见 `.fvmrc`）、Go 1.27 和 Rust 1.99.1。macOS 插件使用 Swift Package Manager。
 
 ```bash
 # 初始化
@@ -74,7 +77,7 @@ dart run build_runner build
 bash macos/packaging/release_arm64.sh
 
 # 产物
-dist/macos-arm64/FlClash-0.9.3.app.zip  → FlClash.app
+dist/macos-arm64/FlClash-0.9.5.app.zip  → FlClash.app
 ```
 
 详细环境安装和卸载见 `low-power-doc/`。
@@ -84,13 +87,13 @@ dist/macos-arm64/FlClash-0.9.3.app.zip  → FlClash.app
 | 项目 | 上游 | Low-Power Fork |
 |------|------|----------------|
 | 发布渠道 | 正式版与 pre 分开 | 正式版（`APP_ENV=stable`） |
-| 托盘标题去重 | 支持 | 沿用上游实现 |
-| 隐藏窗口轮询 | 暂停 | 沿用上游实现 |
+| 托盘标题去重 | 支持 | 失败后仍可重试，随菜单栏淡化 |
+| 隐藏窗口轮询 | 暂停部分刷新 | 依据主窗口遮挡和屏幕状态，隐藏时不查累计流量 |
 | 隐藏页面事件展示刷新 | 持续 | 暂停，返回后读取最新记录 |
 | 满容量历史记录追加 | 移动旧元素 | 环形缓冲，O(1) |
 | 流量日志每秒写入 | 是 | 静默 |
 | 停止代理后流量归零 | 立即 | 延迟 10 秒 |
 | 运行时间上限 | 999:59:59 | 无 |
-| macOS 框架 | 含 x86_64 | Apple Silicon only |
+| macOS 本地打包 | 分架构 DMG | Apple Silicon-only `.app.zip` |
 | TUN 配置和连接排序 | 上游实现 | 沿用上游实现 |
 | 更新源 | 作者仓库 | 本 fork |

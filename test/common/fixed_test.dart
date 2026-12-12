@@ -5,6 +5,15 @@ import 'package:test/test.dart';
 
 void main() {
   group('FixedList', () {
+    test('appendAll wraps once per item and publishes one revision', () {
+      final start = FixedList<int>(3, list: [1, 2, 3]);
+      final snapshot = start.list;
+      final next = start.appendAll([4, 5, 6, 7]);
+      expect(snapshot, [1, 2, 3]);
+      expect(next.list, [5, 6, 7]);
+      expect(next.revision, start.revision + 1);
+    });
+
     test('rejects an uncapped list', () {
       expect(() => FixedList<int>(0), throwsA(isA<AssertionError>()));
     });

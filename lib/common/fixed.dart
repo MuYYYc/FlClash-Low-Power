@@ -29,6 +29,12 @@ class FixedList<T> {
     return FixedList._(maxLength, _buffer, _revision + 1);
   }
 
+  FixedList<T> appendAll(Iterable<T> items) {
+    items.forEach(_buffer.add);
+    _snapshot = null;
+    return FixedList._(maxLength, _buffer, _revision + 1);
+  }
+
   FixedList<T> replace(Map<int, T> items) {
     items.forEach((index, item) => _buffer[index] = item);
     _snapshot = null;

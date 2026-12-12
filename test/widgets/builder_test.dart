@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fl_clash/widgets/active_polling.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,7 +90,9 @@ void main() {
     expect(find.text('tick: 3'), findsOneWidget);
   });
 
-  testWidgets('TickBuilder catches up when focus returns', (tester) async {
+  testWidgets('TickBuilder keeps its cadence on macOS without focus', (
+    tester,
+  ) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(
       HostApp(
@@ -107,7 +111,7 @@ void main() {
       await tester.pump();
     }
 
-    expect(find.text('tick: 4'), findsOneWidget);
+    expect(find.text(Platform.isMacOS ? 'tick: 3' : 'tick: 4'), findsOneWidget);
   });
 
   testWidgets('WidthBuilder builds again only when its width changes', (

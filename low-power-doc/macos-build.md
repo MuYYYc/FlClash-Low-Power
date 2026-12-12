@@ -5,7 +5,7 @@
 ## 环境
 
 - macOS 26 (Apple Silicon) + Xcode 26
-- Flutter 3.47.7（自带 Dart 3.13.5），见 `.fvmrc`；上游 CI 使用 Flutter 3.47.6
+- Flutter 3.50.1（自带 Dart 3.14.0），见 `.fvmrc`，与 0.9.5 的 CI 一致
 - Go 1.27.2、Rust 1.99.1；macOS 插件改用 Swift Package Manager
 
 ### 安装与升级
