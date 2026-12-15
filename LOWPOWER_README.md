@@ -1,6 +1,6 @@
 # FlClash Low-Power
 
-FlClash 低功耗 Fork，基于 [FlClash v0.9.6-pre.3+1](https://github.com/concord-net/FlClash/releases/tag/v0.9.6-pre.3+1)，面向 macOS 长时间后台运行优化。
+FlClash 低功耗 Fork，基于 [FlClash v0.9.6](https://github.com/concord-net/FlClash/releases/tag/v0.9.6)，面向 macOS 长时间后台运行优化。
 
 ## 合入的 PR
 
@@ -19,7 +19,7 @@ FlClash 低功耗 Fork，基于 [FlClash v0.9.6-pre.3+1](https://github.com/conc
 
 | 内容 |
 |------|
-| 停止代理后延迟 10 秒再清流量（可确认本次流量后再归零） |
+| 桌面端停止代理后延迟 10 秒再清流量（可确认本次流量后再归零） |
 | 完全看不见才停界面刷新，窗口露出一角或只失去焦点仍刷新 |
 | 亮屏但窗口不可见时，只为已开启的托盘网速订阅流量变化；锁屏／熄屏连这项也停 |
 | 右键“管理节点…”直接进入代理页，不监听节点和延迟变化；低频操作收入“更多” |
@@ -34,7 +34,7 @@ FlClash 低功耗 Fork，基于 [FlClash v0.9.6-pre.3+1](https://github.com/conc
 ## 分支布局
 
 ```
-Muyu-Chen/FlClash-Low-Power (fork):
+MuYYYc/FlClash-Low-Power (fork):
   main     → 低功耗版（即本分支），clone 即可编译
   upstream → 上游 main 镜像，用于 diff/对照
 
@@ -48,10 +48,10 @@ Muyu-Chen/FlClash-Low-Power (fork):
 
 ```bash
 git fetch origin --tags
-git merge v0.9.6-pre.3+1
+git merge v0.9.6
 git submodule update --init --recursive
 flutter pub get
-dart run build_runner build --delete-conflicting-outputs
+dart run build_runner build
 flutter analyze --no-fatal-infos
 dart run tool/test.dart
 bash macos/packaging/release_arm64.sh

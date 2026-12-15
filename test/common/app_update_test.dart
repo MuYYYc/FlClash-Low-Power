@@ -76,7 +76,7 @@ void main() {
   test('release downloads stay on the low-power fork', () {
     expect(
       releaseAssetUri('v0.9.3', 'FlClash-0.9.3-windows-amd64-setup.exe').path,
-      '/Muyu-Chen/FlClash-Low-Power/releases/download/v0.9.3/'
+      '/MuYYYc/FlClash-Low-Power/releases/download/v0.9.3/'
       'FlClash-0.9.3-windows-amd64-setup.exe',
     );
   });

@@ -166,6 +166,8 @@ void main() {
     final wasAttached = globalState.isAttach;
     globalState.isAttach = true;
     addTearDown(() => globalState.isAttach = wasAttached);
+    logPort = globalState.addLog;
+    addTearDown(() => logPort = null);
     host.showFailure = 'no status notifier watcher';
 
     await container.read(systemActionProvider.notifier).updateTray();
@@ -184,6 +186,8 @@ void main() {
     final wasAttached = globalState.isAttach;
     globalState.isAttach = true;
     addTearDown(() => globalState.isAttach = wasAttached);
+    logPort = globalState.addLog;
+    addTearDown(() => logPort = null);
     host.imageMissing = 'status_2.png could not be loaded';
 
     await container.read(systemActionProvider.notifier).updateTray();

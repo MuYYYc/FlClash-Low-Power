@@ -8,6 +8,11 @@ import 'package:prism_ui/inherited.dart';
 
 typedef PollGuard = bool Function();
 
+bool isPollingVisible(AppLifecycleState? state) =>
+    state == null ||
+    state == AppLifecycleState.resumed ||
+    (Platform.isMacOS && state == AppLifecycleState.inactive);
+
 // The overlay turns tickers off on a page an opaque route covers once that
 // route has finished moving in.
 bool isPageActiveOf(BuildContext context) =>
@@ -46,7 +51,7 @@ mixin ActivePollingMixin<T extends StatefulWidget>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
-    _isForeground = _isVisible(lifecycleState);
+    _isForeground = isPollingVisible(lifecycleState);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _syncPolling();
@@ -82,18 +87,13 @@ mixin ActivePollingMixin<T extends StatefulWidget>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    final isForeground = _isVisible(state);
+    final isForeground = isPollingVisible(state);
     if (_isForeground == isForeground) {
       return;
     }
     _isForeground = isForeground;
     _syncPolling();
   }
-
-  bool _isVisible(AppLifecycleState? state) =>
-      state == null ||
-      state == AppLifecycleState.resumed ||
-      (Platform.isMacOS && state == AppLifecycleState.inactive);
 
   @override
   void dispose() {
@@ -139,6 +139,13 @@ mixin ActivePollingMixin<T extends StatefulWidget>
 
   bool _isCurrentPoll(int generation) =>
       canPoll && _isPolling && generation == _pollGeneration;
+
+  @protected
+  void reschedulePoll() {
+    if (_pollTimer == null) return;
+    _pollTimer!.cancel();
+    _schedulePoll(_pollGeneration);
+  }
 
   void _schedulePoll(int generation) {
     _pollTimer = Timer(pollInterval, () {

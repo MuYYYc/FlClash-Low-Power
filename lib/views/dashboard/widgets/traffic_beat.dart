@@ -35,12 +35,12 @@ mixin TrafficBeatMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     });
   }
 
-  void showOnBeat(VoidCallback show) {
+  void showOnBeat(VoidCallback show, {bool immediate = false}) {
     if (!ref.read(appVisibleProvider)) {
       _pending = show;
       return;
     }
-    if (!_hasShown || ref.read(runTimeProvider) == null) {
+    if (immediate || !_hasShown || ref.read(runTimeProvider) == null) {
       _show(show);
       return;
     }

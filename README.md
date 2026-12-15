@@ -4,7 +4,7 @@
 
 # FlClash
 
-**Low Power fork by Muyu:** [downloads](https://github.com/Muyu-Chen/FlClash-Low-Power/releases) · [low-power features](LOWPOWER_README.md). The fork's macOS package targets Apple Silicon.
+**Low Power fork by Muyu:** [downloads](https://github.com/MuYYYc/FlClash-Low-Power/releases) · [low-power features](LOWPOWER_README.md). The fork's macOS package targets Apple Silicon.
 
 A multi-platform proxy client based on the Concord core. Simple to use, open source and ad-free.
 

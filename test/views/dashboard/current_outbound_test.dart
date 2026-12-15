@@ -1,6 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/ip_quality.dart';
-import 'package:fl_clash/common/service_probe.dart'
+import 'package:fl_clash/core/service_probe.dart'
     show directOutbound, routedOutbound;
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -118,8 +118,6 @@ OutboundIp _address({int coreEpoch = 1}) => OutboundIp(
   delay: 0,
   chains: const [],
   stamp: RouteStampDto(epoch: coreEpoch, version: 1),
-  hits: const [],
-  nodeHits: const [],
 );
 
 const _timedOut = OutboundIp(
@@ -129,8 +127,6 @@ const _timedOut = OutboundIp(
   chains: [],
   error: 'timeout',
   stamp: RouteStampDto(epoch: 1, version: 1),
-  hits: [],
-  nodeHits: [],
 );
 
 When<Future<OutboundIp>> _whenProbed(MockCoreApi api) => when(

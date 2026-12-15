@@ -4,7 +4,7 @@
 
 # FlClash
 
-**Muyu 低功耗分支：**[下载安装包](https://github.com/Muyu-Chen/FlClash-Low-Power/releases) · [低功耗功能说明](LOWPOWER_README.md)。本分支的 macOS 安装包面向 Apple Silicon。
+**Muyu 低功耗分支：**[下载安装包](https://github.com/MuYYYc/FlClash-Low-Power/releases) · [低功耗功能说明](LOWPOWER_README.md)。本分支的 macOS 安装包面向 Apple Silicon。
 
 基于 Concord 内核的多平台代理客户端，简单易用，开源无广告。
 
