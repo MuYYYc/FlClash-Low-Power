@@ -23,15 +23,49 @@ class _AccessViewState extends ConsumerState<AccessView>
   late List<String> _pinedList;
   bool _installedAppsPermissionGranted = true;
   late bool _loaded = ref.read(packagesProvider).isNotEmpty;
+  late final StreamSubscription<void> _packageChanges;
+  bool _refreshPending = false;
 
   @override
   void initState() {
     super.initState();
     _pinedList = ref.read(accessControlStateProvider).currentList;
+    _packageChanges = ref
+        .read(systemActionProvider.notifier)
+        .packageChanges
+        .listen((_) {
+          _refreshPending = true;
+          _scheduleRefresh(ref.read(appVisibleProvider));
+        });
+    ref.listenManual(
+      appVisibleProvider,
+      (_, visible) => _scheduleRefresh(visible),
+    );
     ref.listenManual(
       accessControlStateProvider.select((state) => state.mode),
       (_, _) => _pinList(),
     );
+  }
+
+  void _scheduleRefresh(bool visible) {
+    if (!_refreshPending) return;
+    if (!visible) {
+      debouncer.cancel(FunctionTag.reloadPackages);
+      return;
+    }
+    debouncer.call(FunctionTag.reloadPackages, () async {
+      if (mounted && ref.read(appVisibleProvider)) {
+        _refreshPending = false;
+        await ref.read(systemActionProvider.notifier).getPackages();
+      }
+    }, duration: const Duration(seconds: 2));
+  }
+
+  @override
+  void dispose() {
+    unawaited(_packageChanges.cancel());
+    debouncer.cancel(FunctionTag.reloadPackages);
+    super.dispose();
   }
 
   @override

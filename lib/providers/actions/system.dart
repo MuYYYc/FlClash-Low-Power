@@ -6,8 +6,16 @@ class SystemAction extends _$SystemAction {
 
   SystemExitCoordinator? _exitCoordinator;
 
+  final _packageChanges = StreamController<void>.broadcast();
+
+  Stream<void> get packageChanges => _packageChanges.stream;
+
+  void notifyPackagesChanged() => _packageChanges.add(null);
+
   @override
-  void build() {}
+  void build() {
+    ref.onDispose(() => _packageChanges.close());
+  }
 
   Future<List<Package>> getPackages() async {
     final packages = await app?.getPackages() ?? [];

@@ -54,6 +54,9 @@ class _KeptService {
   int? failingDrop;
   var drops = 0;
   var steps = 0;
+  var lists = 0;
+  void Function()? onCollect;
+  void Function()? onListed;
 
   void keep(UsageBatch batch) => kept['${batch.id}.json'] = json.encode({
     'id': batch.id,
@@ -76,8 +79,12 @@ class _KeptService {
     switch (call.method) {
       case 'collectUsage':
         steps++;
+        onCollect?.call();
       case 'listUsage':
-        return kept.keys.toList();
+        lists++;
+        final files = kept.keys.toList();
+        onListed?.call();
+        return files;
       case 'readUsage':
         return kept[call.arguments]!;
       case 'dropUsage':
@@ -324,6 +331,42 @@ void main() {
         expect(service.steps, 0);
       },
     );
+
+    test('notices during a take share its upcoming file list', () async {
+      final stores = <Future<void>>[];
+      service.onCollect = () {
+        for (var id = 1; id <= 3; id++) {
+          service.keep(_batch(id, up: id));
+          stores.add(action().storeKept());
+        }
+      };
+
+      await action().collect();
+      await Future.wait(stores);
+
+      expect(service.lists, 1);
+      expect(await stored(), 6);
+      expect(service.kept, isEmpty);
+    });
+
+    test('notices after a snapshot share one more list', () async {
+      service.keep(_batch(1));
+      final stores = <Future<void>>[];
+      service.onListed = () {
+        service.onListed = null;
+        for (var id = 2; id <= 4; id++) {
+          service.keep(_batch(id, up: id));
+          stores.add(action().storeKept());
+        }
+      };
+
+      await action().storeKept();
+      await Future.wait(stores);
+
+      expect(service.lists, 2);
+      expect(await stored(), 10);
+      expect(service.kept, isEmpty);
+    });
 
     test('is stored whole in one transaction, then dropped', () async {
       for (var id = 1; id <= 3; id++) {

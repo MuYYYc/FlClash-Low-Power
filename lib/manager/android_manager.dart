@@ -57,7 +57,7 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
     );
     ref.read(setupActionProvider.notifier).observeService();
     service?.addListener(this);
-    app?.onPackagesChanged = _reloadPackages;
+    app?.onPackagesChanged = _packagesChanged;
   }
 
   /// What a close kept is stored once the service has answered it.
@@ -75,23 +75,13 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
     );
   }
 
-  /// A reload reads every installed app's label, and a round of store updates
-  /// reports each app on its own.
-  void _reloadPackages() {
-    if (ref.read(packagesProvider).isEmpty) {
-      return;
-    }
-    debouncer.call(FunctionTag.reloadPackages, () async {
-      if (mounted) {
-        await ref.read(systemActionProvider.notifier).getPackages();
-      }
-    }, duration: const Duration(seconds: 2));
+  void _packagesChanged() {
+    ref.read(systemActionProvider.notifier).notifyPackagesChanged();
   }
 
   @override
   void dispose() {
-    debouncer.cancel(FunctionTag.reloadPackages);
-    if (app?.onPackagesChanged == _reloadPackages) {
+    if (app?.onPackagesChanged == _packagesChanged) {
       app?.onPackagesChanged = null;
     }
     service?.removeListener(this);

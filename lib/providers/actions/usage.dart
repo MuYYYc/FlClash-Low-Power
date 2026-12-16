@@ -10,6 +10,7 @@ const usageFilesPerStore = 16;
 @Riverpod(keepAlive: true)
 class UsageAction extends _$UsageAction {
   Future<void> _queue = Future.value();
+  Future<void>? _pendingList;
   bool _closed = false;
 
   /// A close accepted and not yet delivered: no take is sent before it.
@@ -32,16 +33,18 @@ class UsageAction extends _$UsageAction {
 
   Future<void> storeKept() {
     final spool = _spool;
-    return spool == null ? Future.value() : _enqueue(() => _storeKept(spool));
+    if (spool == null) return Future.value();
+    return _pendingList ?? _queueStore(spool, collect: false);
   }
 
   /// On Android an exit leaves the Core running and a run's end has the service take.
   Future<void> collectLast() {
     final spool = _spool;
     final session = spool == null ? _readySession : null;
-    return _enqueue(
-      () => spool != null ? _storeKept(spool) : _takeTwice(session),
-    ).timeout(usageLastTimeout, onTimeout: () {});
+    final last = spool == null
+        ? _enqueue(() => _takeTwice(session))
+        : _queueStore(spool, collect: false);
+    return last.timeout(usageLastTimeout, onTimeout: () {});
   }
 
   /// With a session ready as the close is accepted, the two takes are for it and end with it.
@@ -124,15 +127,25 @@ class UsageAction extends _$UsageAction {
 
   Future<void>? _serviceStep() {
     final spool = _spool;
-    return spool == null ? null : _enqueue(() => _collectKept(spool));
+    return spool == null ? null : _queueStore(spool, collect: true);
   }
 
-  Future<void> _collectKept(Service spool) async {
-    try {
-      await spool.collectUsage();
-    } finally {
-      await _storeKept(spool);
+  Future<void> _queueStore(Service spool, {required bool collect}) {
+    late final Future<void> step;
+    void release() {
+      if (identical(_pendingList, step)) _pendingList = null;
     }
+
+    step = _enqueue(() async {
+      try {
+        if (collect) await spool.collectUsage();
+      } finally {
+        // A notice after listUsage starts can refer to a file outside its snapshot.
+        release();
+        await _storeKept(spool);
+      }
+    }).whenComplete(release);
+    return _pendingList = step;
   }
 
   Future<void> _deliverStop() async {

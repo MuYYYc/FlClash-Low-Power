@@ -524,6 +524,48 @@ void main() {
     await teardownView(tester);
   });
 
+  testWidgets('package changes scan only for an open, visible app list', (
+    tester,
+  ) async {
+    seedAccessControl(const AccessControlProps(enable: true));
+    await pumpAccessView(tester);
+    expect(systemAction.loadCount, 1);
+    final visible = container.read(appVisibleProvider.notifier);
+    const interval = Duration(seconds: 3);
+    systemAction.notifyPackagesChanged();
+    await tester.pump();
+    visible.shown = false;
+    for (var i = 0; i < 10; i++) {
+      systemAction.notifyPackagesChanged();
+      await tester.pump(interval);
+    }
+    expect(systemAction.loadCount, 1);
+
+    systemAction.grantedPackages = [
+      ..._packages,
+      _package('com.example.newapp'),
+    ];
+    visible.shown = true;
+    await tester.pump(interval);
+    expect(systemAction.loadCount, 2);
+    expect(find.text('newapp'), findsOneWidget);
+
+    for (var i = 0; i < 5; i++) {
+      systemAction.notifyPackagesChanged();
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(systemAction.loadCount, 2);
+    await tester.pump(interval);
+    expect(systemAction.loadCount, 3);
+
+    systemAction.notifyPackagesChanged();
+    await tester.pump();
+    await teardownView(tester);
+    systemAction.notifyPackagesChanged();
+    await tester.pump(interval);
+    expect(systemAction.loadCount, 3);
+  });
+
   testWidgets('reads the app list only once its push has settled', (
     tester,
   ) async {
