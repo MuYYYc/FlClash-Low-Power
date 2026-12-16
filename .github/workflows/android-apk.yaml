@@ -50,14 +50,28 @@ jobs:
           go-version: ${{ steps.pins.outputs.GO_VERSION }}
           cache: false
 
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+
       - name: Build with the runner's temporary Android signing key
+        shell: bash
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           test ! -e android/app/keystore.jks
-          flutter pub get
           version=$(yq -e '.version | split("+")[0]' pubspec.yaml)
-          dart tool/package.dart android --arch arm64 --env stable --tag "v$version"
+          dart tool/package.dart android --arch arm64 --env stable --tag "v$version" --verbose 2>&1 |
+            awk '
+              function stage(name) {
+                if (!seen[name]++) print "::notice title=Android ARM64::" name
+              }
+              /Running Gradle task/ { stage("Gradle assembly") }
+              /> Task :app:compileFlutterBuildRelease/ { stage("Flutter release compilation") }
+              /> Task :core:cargoCore/ { stage("Rust core and JNI") }
+              /> Task :app:minifyReleaseWithR8/ { stage("R8 optimization") }
+              /> Task :app:packageRelease([[:space:]]|$)/ { stage("APK packaging") }
+              { print; fflush() }
+            '
 
       - name: Verify signature, package ID and native libraries
         shell: bash
