@@ -1,0 +1,81 @@
+name: Android ARM64 APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Read the release toolchain and verify the CA bundle
+        id: pins
+        run: |
+          pins=.github/workflows/build.yaml
+          for key in FLUTTER_VERSION GO_VERSION NDK_VERSION; do
+            value=$(yq -e ".env.$key" "$pins")
+            echo "$key=$value" >> "$GITHUB_OUTPUT"
+          done
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$(yq -e '.env.CA_BUNDLE' "$pins")"
+          echo "$(yq -e '.env.CA_BUNDLE_SHA256' "$pins")  $bundle" | sha256sum -c -
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ steps.pins.outputs.FLUTTER_VERSION }}
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ steps.pins.outputs.NDK_VERSION }}
+          add-to-path: true
+          link-to-sdk: true
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.pins.outputs.GO_VERSION }}
+          cache: false
+
+      - name: Build with the runner's temporary Android signing key
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          test ! -e android/app/keystore.jks
+          flutter pub get
+          version=$(yq -e '.version | split("+")[0]' pubspec.yaml)
+          dart tool/package.dart android --arch arm64 --env stable --tag "v$version"
+
+      - name: Verify signature, package ID and native libraries
+        shell: bash
+        run: |
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apk=(dist/*.apk)
+          test "${#apk[@]}" -eq 1
+          "$signer" verify --print-certs "${apk[0]}"
+          "$(dirname "$signer")/aapt" dump badging "${apk[0]}" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.follow.clash.dev' " "$RUNNER_TEMP/badging"
+          unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/files"
+          test "$(awk -F/ '/^lib\// {print $2}' "$RUNNER_TEMP/files" | sort -u)" = arm64-v8a
+          grep -Fx 'lib/arm64-v8a/libcore_jni.so' "$RUNNER_TEMP/files"
+          sha256sum "${apk[0]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-android-arm64
+          path: dist/*.apk
+          if-no-files-found: error
+          compression-level: 0
