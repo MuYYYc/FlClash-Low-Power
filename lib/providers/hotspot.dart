@@ -5,6 +5,7 @@ import 'package:fl_clash/common/windows_hotspot.dart';
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/app.dart' show TunDisabled;
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/state.dart';
@@ -24,6 +25,7 @@ final hotspotReadyProvider = Provider<bool>((ref) {
   return ref.watch(coreStatusProvider) == CoreStatus.connected &&
       ref.watch(isStartProvider) &&
       !ref.watch(suspendProvider) &&
+      ref.watch(tunAuthorizationStateProvider) is! TunDisabled &&
       ref.watch(patchClashConfigProvider.select((value) => value.tun.enable)) &&
       ref.watch(patchClashConfigProvider.select((value) => value.mode)) ==
           Mode.rule;
@@ -38,6 +40,7 @@ class HotspotController extends Notifier<HotspotSnapshot> {
   int _pending = 0;
   bool? _desired;
   bool _disposed = false;
+  bool _recheck = false;
   int _revision = 0;
   int _settledRevision = 0;
 
@@ -63,15 +66,23 @@ class HotspotController extends Notifier<HotspotSnapshot> {
     unawaited(refresh());
   }
 
-  void _syncMonitoring() {
+  void networkChanged() {
+    if (_disposed || !_allowed || _desired != true) return;
+    if (_pending > 0) {
+      _recheck = true;
+    } else {
+      unawaited(refresh());
+    }
+  }
+
+  void _syncMonitoring({bool stable = false}) {
     if (_disposed) return;
+    _timer?.cancel();
+    _timer = null;
     if (_desired != true && !state.managed) {
-      _timer?.cancel();
-      _timer = null;
       return;
     }
-    if (_timer != null) return;
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _timer = Timer(Duration(seconds: stable ? 30 : 5), () {
       unawaited(refresh());
     });
   }
@@ -95,6 +106,10 @@ class HotspotController extends Notifier<HotspotSnapshot> {
         if (!_disposed) await operation();
       } finally {
         _pending--;
+        if (_pending == 0 && _recheck) {
+          _recheck = false;
+          networkChanged();
+        }
       }
     });
     _queue = work.onError((_, _) {});
@@ -133,27 +148,43 @@ class HotspotController extends Notifier<HotspotSnapshot> {
   }
 
   Future<void> _refresh(int revision) async {
+    var stable = false;
     try {
       final backend = ref.read(hotspotBackendProvider);
       var result = await backend.execute(HotspotCommand.inspect);
       if (_disposed || revision != _revision) return;
-      _desired ??= result.managed;
-      if (result.managed && !ref.read(hotspotReadyProvider)) {
+      if (result.error == 'ownership_changed') {
+        result = const HotspotSnapshot(error: 'ownership_changed');
+      } else if (result.managed &&
+          (_desired == false ||
+              result.error == 'tun_required' ||
+              !ref.read(hotspotReadyProvider))) {
+        _desired = false;
+        final cause = result.error;
         result = await backend.execute(HotspotCommand.disable);
+        if (cause.isNotEmpty && result.error.isEmpty) {
+          result = result.copyWith(error: cause);
+        }
+      } else if (result.error.isNotEmpty) {
+        state = result.managed ? result : state.copyWith(error: result.error);
+        return;
       } else if (result.managed && result.on && !result.throughTun) {
         result = await backend.execute(HotspotCommand.repair);
       } else if (result.managed && !result.on) {
         result = await backend.execute(HotspotCommand.disable);
+      } else {
+        stable = result.managed && result.throughTun;
       }
       if (!_disposed && revision == _revision) {
         state = result;
-        _desired = result.managed;
-        _syncMonitoring();
+        _desired = result.managed && _desired != false;
       }
     } catch (_) {
       if (!_disposed && revision == _revision) {
         state = state.copyWith(error: 'operation_failed');
       }
+    } finally {
+      if (!_disposed && revision == _revision) _syncMonitoring(stable: stable);
     }
   }
 

@@ -102,6 +102,19 @@ void main() {
     expect(container.read(hotspotControllerProvider).managed, isFalse);
   });
 
+  test('唤醒后 TUN 丢失时停止本次共享，不以物理网卡重建', () async {
+    container = create();
+    backend.snapshot = const HotspotSnapshot(
+      managed: true,
+      on: true,
+      error: 'tun_required',
+    );
+    await container.read(hotspotControllerProvider.notifier).refresh();
+    expect(backend.calls, [HotspotCommand.inspect, HotspotCommand.disable]);
+    expect(container.read(hotspotControllerProvider).managed, isFalse);
+    expect(container.read(hotspotControllerProvider).error, 'tun_required');
+  });
+
   test('修复失败后保留错误并显示共享已停止', () async {
     container = create();
     backend.snapshot = const HotspotSnapshot(managed: true, on: true);
@@ -148,6 +161,74 @@ void main() {
     backend.calls.clear();
     await tester.pump(const Duration(seconds: 5));
     expect(backend.calls, [HotspotCommand.inspect]);
+    await controller.shutdown();
+  });
+
+  testWidgets('稳定热点一分钟只检查两次，首次确认后降低频率', (tester) async {
+    container = create();
+    final controller = container.read(hotspotControllerProvider.notifier);
+    await controller.setEnabled(true);
+    backend.calls.clear();
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(seconds: 5));
+    }
+    expect(backend.calls, List.filled(2, HotspotCommand.inspect));
+    await controller.shutdown();
+  });
+
+  test('热点归属变化时不修复也不停止他人的共享', () async {
+    container = create();
+    backend.snapshot = const HotspotSnapshot(
+      managed: true,
+      on: true,
+      error: 'ownership_changed',
+    );
+    final controller = container.read(hotspotControllerProvider.notifier);
+    await controller.refresh();
+    await controller.shutdown();
+    expect(backend.calls, [HotspotCommand.inspect]);
+    expect(container.read(hotspotControllerProvider).managed, isFalse);
+    expect(
+      container.read(hotspotControllerProvider).error,
+      'ownership_changed',
+    );
+  });
+
+  testWidgets('网络变化立即检查，检查期间的事件合并，关闭后忽略', (tester) async {
+    container = create();
+    final controller = container.read(hotspotControllerProvider.notifier);
+    await controller.setEnabled(true);
+    backend.calls.clear();
+    backend.inspectGate = Completer<void>();
+    controller.networkChanged();
+    await tester.pump();
+    controller.networkChanged();
+    controller.networkChanged();
+    expect(backend.calls, [HotspotCommand.inspect]);
+    backend.inspectGate!.complete();
+    await tester.pump();
+    expect(backend.calls, List.filled(2, HotspotCommand.inspect));
+    await controller.shutdown();
+    controller.networkChanged();
+    await tester.pump(const Duration(minutes: 1));
+    expect(backend.calls.last, HotspotCommand.disable);
+  });
+
+  testWidgets('一次状态读取失败不会中断监控或误修复热点', (tester) async {
+    container = create();
+    final controller = container.read(hotspotControllerProvider.notifier);
+    await controller.setEnabled(true);
+    backend.calls.clear();
+    backend.snapshot = const HotspotSnapshot(error: 'operation_busy');
+    await controller.refresh();
+    expect(container.read(hotspotControllerProvider).managed, isTrue);
+    backend.snapshot = const HotspotSnapshot(managed: true, on: true);
+    await tester.pump(const Duration(seconds: 5));
+    expect(backend.calls, [
+      HotspotCommand.inspect,
+      HotspotCommand.inspect,
+      HotspotCommand.repair,
+    ]);
     await controller.shutdown();
   });
 

@@ -17,6 +17,8 @@ mod screens;
 mod top_edge;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod unsupported;
+#[cfg(any(windows, test))]
+mod visibility;
 #[cfg(windows)]
 mod windows;
 

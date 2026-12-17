@@ -1,5 +1,6 @@
 mod display;
 mod instance;
+mod power;
 mod style;
 mod taskbar;
 
@@ -35,9 +36,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_NORMAL, SW_SHOW,
     SW_SHOWMINIMIZED, WINDOWPLACEMENT, WINDOWPOS, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SIZE,
-    WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGED, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
-    WS_OVERLAPPEDWINDOW, WS_THICKFRAME,
+    WM_GETMINMAXINFO, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
+    WM_POWERBROADCAST, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WM_WINDOWPOSCHANGED, WM_WTSSESSION_CHANGE,
+    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_THICKFRAME,
 };
 
 const GEOMETRY_TIMER: usize = 0x5749_4E47;
@@ -73,6 +74,7 @@ struct State {
     full_screen_saved: Cell<FullScreenSaved>,
     style: Cell<Style>,
     caption_buttons_width: Cell<Option<f64>>,
+    power: power::Monitor,
 }
 
 thread_local! {
@@ -92,6 +94,7 @@ thread_local! {
             }),
             style: Cell::new(Style::new()),
             caption_buttons_width: Cell::new(None),
+            power: power::Monitor::new(),
         }
     };
 }
@@ -159,6 +162,7 @@ pub unsafe extern "C" fn flclash_window_message(
     result: *mut LRESULT,
 ) -> bool {
     if message == WM_DESTROY {
+        STATE.with(|state| state.power.stop(hwnd));
         WINDOW.store(null_mut(), Ordering::Release);
         lock_jobs().clear();
         return false;
@@ -302,6 +306,10 @@ fn handle_message(
     }
     let title_bar_hidden = state.style.get().title_bar_hidden;
     match message {
+        WM_POWERBROADCAST | WM_WTSSESSION_CHANGE => {
+            unsafe { state.power.handle(message, wparam, lparam) };
+            None
+        }
         WM_NCCALCSIZE if wparam != 0 => {
             if !title_bar_hidden {
                 return None;
@@ -520,6 +528,7 @@ pub fn ensure_initialized() -> Result<(), String> {
         }
         state.hwnd.set(hwnd);
         state.view.set(view);
+        state.power.start(hwnd);
         unsafe { ShowWindow(hwnd, SW_HIDE) };
         Ok(())
     })

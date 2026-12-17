@@ -9,6 +9,15 @@ const IF_TYPE_PPP: u32 = 23;
 const IF_TYPE_IEEE80211: u32 = 71;
 const IF_TYPE_TUNNEL: u32 = 131;
 
+#[cfg(any(windows, test))]
+pub fn windows_address(address: IpAddr, prefix: u8, temporary: bool) -> Option<(IpAddr, u8)> {
+    // Teredo encodes its changing NAT mapping in 2001::/32, even on a stationary host.
+    if matches!(address, IpAddr::V6(ip) if ip.segments()[..2] == [0x2001, 0]) {
+        return None;
+    }
+    routable(address, prefix, temporary)
+}
+
 /// Only a temporary IPv6 address rotates, so only it counts by its prefix.
 pub fn routable(address: IpAddr, prefix: u8, temporary: bool) -> Option<(IpAddr, u8)> {
     match address {
@@ -135,6 +144,24 @@ mod tests {
         for address in ["127.0.0.1", "169.254.9.9", "0.0.0.0", "::1", "fe80::1"] {
             assert_eq!(reading(address, 64), None, "{address}");
         }
+    }
+
+    #[test]
+    fn teredo_renewals_do_not_hide_real_windows_network_changes() {
+        let read = |ip: &str, gateway: &str| {
+            let addresses = [ip, "2001:0:1234:5678:0:4321:abcd:ef01"]
+                .into_iter()
+                .filter_map(|addr| windows_address(addr.parse().unwrap(), 128, false))
+                .map(|(addr, prefix)| (1, addr, prefix))
+                .collect();
+            Some(Reading::new(&[], &[route(1, gateway, 10)], addresses))
+        };
+        let mut known = read("2001:0:1234:5678:0:abcd:abcd:ef01", "fe80::1");
+        assert!(!moved(&mut known, read("2001:0::2", "fe80::1")));
+        assert!(!moved(&mut known, read("fe80::2", "fe80::1")));
+        assert!(moved(&mut known, read("2001:0::2", "fe80::2")));
+        assert!(moved(&mut known, read("2001:1::2", "fe80::2")));
+        assert!(moved(&mut known, read("2001:1::3", "fe80::2")));
     }
 
     #[test]

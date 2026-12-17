@@ -31,15 +31,15 @@ function Test-ConflictingSharing {
     param($Interfaces,[int]$TunIndex,[bool]$HotspotOn)
     return $HotspotOn -or @($Interfaces | Where-Object {$_.InterfaceIndex -ne $TunIndex -and $_.Forwarding.ToString() -eq 'Enabled'}).Count -gt 0
 }
-function Read-Shape {
-    $rows=@(Get-NetIPInterface -AddressFamily IPv4)
+function Read-Shape($adapters) {
     if(!$session -or !$session.privateGuid){return $false}
-    $privateAdapter=@(Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceGuid.ToString() -eq $session.privateGuid -and $_.Status -eq 'Up'})
+    $privateAdapter=@($adapters | Where-Object {$_.InterfaceGuid.ToString() -eq $session.privateGuid -and $_.Status -eq 'Up'})
     if($privateAdapter.Count -ne 1){return $false}
+    $rows=@(Get-NetIPInterface -AddressFamily IPv4)
     $private=@(Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $privateAdapter[0].ifIndex -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -notlike '169.254.*'})
     $tunForward=@($rows | Where-Object {$_.InterfaceIndex -eq $tun.ifIndex -and $_.Forwarding.ToString() -eq 'Enabled'}).Count -eq 1
     $privateForward=$private.Count -eq 1 -and @($rows | Where-Object {$_.InterfaceIndex -eq $private[0].InterfaceIndex -and $_.Forwarding.ToString() -eq 'Enabled'}).Count -eq 1
-    $physicalIndexes=@(Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceGuid.ToString() -ne $tun.InterfaceGuid.ToString() -and $_.ifIndex -notin @($private.InterfaceIndex) -and $_.Status -eq 'Up' -and $_.HardwareInterface} | Select-Object -ExpandProperty ifIndex)
+    $physicalIndexes=@($adapters | Where-Object {$_.InterfaceGuid.ToString() -ne $tun.InterfaceGuid.ToString() -and $_.ifIndex -notin @($private.InterfaceIndex) -and $_.Status -eq 'Up' -and $_.HardwareInterface} | Select-Object -ExpandProperty ifIndex)
     $physicalForward=@($rows | Where-Object {$_.InterfaceIndex -in $physicalIndexes -and $_.Forwarding.ToString() -eq 'Enabled'}).Count -gt 0
     return $tunForward -and $privateForward -and !$physicalForward
 }
@@ -51,10 +51,12 @@ try {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $null=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]
     $null=[Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager,Windows.Networking.NetworkOperators,ContentType=WindowsRuntime]
-    $tun=@(Get-NetAdapter -IncludeHidden | Where-Object {$_.Name -eq $TunName -and $_.Status -eq 'Up'})
+    $adapters=@(Get-NetAdapter -IncludeHidden)
+    $tun=@($adapters | Where-Object {$_.Name -eq $TunName -and $_.Status -eq 'Up'})
     $profiles=@([Windows.Networking.Connectivity.NetworkInformation]::GetConnectionProfiles())
     $profile=if($tun.Count -eq 1){$profiles | Where-Object {$_.NetworkAdapter -and $_.NetworkAdapter.NetworkAdapterId.ToString() -eq $tun[0].InterfaceGuid.ToString().Trim('{}')} | Select-Object -First 1}else{$null}
     if(!$profile -and $Action -in @('disable','inspect') -and $result.managed) {
+        $tun=@()
         $profile=$profiles | Where-Object {$_.NetworkAdapter -and $_.GetNetworkConnectivityLevel().ToString() -eq 'InternetAccess'} | Select-Object -First 1
     }
     if(!$profile){if($Action -ne 'inspect' -or $result.managed){throw 'tun_required'};return}
@@ -63,7 +65,13 @@ try {
     for($n=0;$n -lt 30 -and $manager.TetheringOperationalState.ToString() -eq 'InTransition';$n++){Start-Sleep -Milliseconds 100}
     $result.on=$manager.TetheringOperationalState.ToString() -eq 'On'
     $result.ssid=$manager.GetCurrentAccessPointConfiguration().Ssid
-    if($result.managed -and $session.ssid -ne $result.ssid){throw 'ownership_changed'}
+    if($result.managed -and $session.ssid -cne $result.ssid){
+        $result.managed=$false
+        $session.active=$false
+        Write-Json $StateFile $session
+        throw 'ownership_changed'
+    }
+    if($Action -eq 'inspect' -and $result.managed -and !$tun){throw 'tun_required'}
     if($Action -eq 'disable' -and $result.managed) {
         Stop-OwnedHotspot
         $session.active=$false
@@ -91,14 +99,16 @@ try {
             }
         }
         $valid=$false
-        for($n=0;$n -lt 16;$n++){if(Read-Shape){$valid=$true;break};Start-Sleep -Milliseconds 500}
+        for($n=0;$n -lt 16;$n++){if(Read-Shape @(Get-NetAdapter -IncludeHidden)){$valid=$true;break};Start-Sleep -Milliseconds 500}
         if(!$valid){throw 'sharing_bypass'}
         $session.tunGuid=$tun.InterfaceGuid.ToString()
         Write-Json $StateFile $session
     }
     $result.on=$manager.TetheringOperationalState.ToString() -eq 'On'
     $result.clients=[int]$manager.ClientCount
-    if($result.on -and $tun){$result.throughTun=Read-Shape}
+    if($result.on -and $tun -and $result.managed){
+        $result.throughTun=if($Action -eq 'inspect'){Read-Shape $adapters}else{$valid}
+    }
 } catch {
     $code=$_.Exception.Message
     $result.error=if($code -match '^(operation_timeout|operation_failed|operation_busy|tun_required|ownership_changed|existing_hotspot|hotspot_unavailable|sharing_bypass)$'){$code}else{'operation_failed'}

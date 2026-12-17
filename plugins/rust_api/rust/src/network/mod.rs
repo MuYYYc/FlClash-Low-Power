@@ -34,6 +34,15 @@ const MAX_DELAY: Duration = Duration::from_secs(1);
 enum Signal {
     Listen,
     Changed,
+    #[cfg(windows)]
+    Resume,
+}
+
+#[cfg(windows)]
+pub fn resumed() {
+    if let Some(Some(signals)) = SIGNALS.get() {
+        let _ = signals.send(Signal::Resume);
+    }
 }
 
 static SINK: Mutex<Option<StreamSink<NetworkState, SseCodec>>> = Mutex::new(None);
@@ -76,7 +85,11 @@ fn start() -> Option<Sender<Signal>> {
 
 fn run(receiver: Receiver<Signal>) {
     while let Ok(signal) = receiver.recv() {
-        if matches!(signal, Signal::Changed) && !settle(&receiver, QUIET, MAX_DELAY) {
+        #[cfg(windows)]
+        if matches!(signal, Signal::Resume) && !platform::refresh() {
+            continue;
+        }
+        if !matches!(signal, Signal::Listen) && !settle(&receiver, QUIET, MAX_DELAY) {
             return;
         }
         let Some(state) = platform::state() else {
@@ -100,6 +113,10 @@ fn settle(receiver: &Receiver<Signal>, quiet: Duration, max: Duration) -> bool {
             return true;
         }
         match receiver.recv_timeout(wait) {
+            #[cfg(windows)]
+            Ok(Signal::Resume) => {
+                platform::refresh();
+            }
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => return true,
             Err(RecvTimeoutError::Disconnected) => return false,
