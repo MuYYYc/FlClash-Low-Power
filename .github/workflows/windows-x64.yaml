@@ -1,0 +1,127 @@
+name: Windows x64 Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.pins.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Read release pins and verify CA certificates
+        id: pins
+        shell: bash
+        run: |
+          pin() {
+            sed -n "s/^  $1: //p" .github/workflows/build.yaml | tr -d "'\r"
+          }
+          version=$(sed -n 's/^version: \([0-9.]*\)+[0-9]*\r*$/\1/p' pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          for key in FLUTTER_VERSION GO_VERSION; do
+            value=$(pin "$key")
+            test -n "$value"
+            echo "$key=$value" >> "$GITHUB_OUTPUT"
+          done
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$(pin CA_BUNDLE)"
+          echo "$(pin CA_BUNDLE_SHA256)  $bundle" | sha256sum -c -
+
+      - name: Prepare Windows build tools
+        run: |
+          git config --global core.longpaths true
+          choco install nasm --no-progress -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+          'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
+          if (!(Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --no-progress -y
+          }
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: master
+          flutter-version: ${{ steps.pins.outputs.FLUTTER_VERSION }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.pins.outputs.GO_VERSION }}
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Test hotspot safeguards
+        run: ./test/windows/hotspot_guard_test.ps1
+
+      - name: Build stable x64 installer and portable archive
+        env:
+          VERSION: ${{ steps.pins.outputs.version }}
+        run: dart tool/package.dart windows --arch amd64 --targets exe,zip --env stable --tag "v$env:VERSION" --verbose
+
+      - name: Check portable contents and x64 executable
+        run: |
+          $zip = Get-Item dist/*-windows-amd64-portable.zip
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            foreach ($name in 'FlClash.exe','FlClashCore.exe','FlClashHelperService.exe','concord_tsnet.dll','hotspot.ps1') {
+              $files = @($archive.Entries | Where-Object Name -eq $name)
+              if ($files.Count -ne 1 -or !$files[0].Length) { throw "Invalid archive entry: $name" }
+              if ($name -ne 'FlClash.exe') { continue }
+              $reader = [IO.BinaryReader]::new($files[0].Open())
+              try {
+                $header = $reader.ReadBytes(4096)
+                $offset = [BitConverter]::ToInt32($header, 0x3c)
+                if ([BitConverter]::ToUInt16($header, $offset + 4) -ne 0x8664) { throw 'Expected x64' }
+              } finally { $reader.Dispose() }
+            }
+          } finally { $archive.Dispose() }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/*-windows-amd64-setup.exe
+            dist/*-windows-amd64-portable.zip
+            dist/*-SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Verify checksums and publish a separate Windows release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          base="FlClash-$VERSION-windows-amd64"
+          sums="FlClash-$VERSION-SHA256SUMS"
+          test -s "$base-setup.exe"
+          test -s "$base-portable.zip"
+          sha256sum --check --strict "$sums"
+          gh release create "v$VERSION-windows-x64-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "FlClash $VERSION 低功耗版 (Windows x64) #$GITHUB_RUN_NUMBER" \
+            --notes "Windows x64 正式版。安装请选择 setup.exe，免安装请解压 portable.zip。构建提交：$GITHUB_SHA" \
+            "$base-setup.exe" "$base-portable.zip" "$sums"
