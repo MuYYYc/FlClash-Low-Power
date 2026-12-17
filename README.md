@@ -4,7 +4,7 @@
 
 # FlClash
 
-**Low Power fork by Muyu:** [downloads](https://github.com/MuYYYc/FlClash-Low-Power/releases) · [low-power features](LOWPOWER_README.md). The fork's macOS package targets Apple Silicon.
+**Low Power fork by Muyu:** [downloads](https://github.com/MuYYYc/FlClash-Low-Power/releases) · [low-power features](LOWPOWER_README.md). The fork's macOS package targets Apple Silicon. 在原版的基础上进一步优化性能和低功耗，把mac（macbook air m5）功耗从原有的4.5w降低到了3.8w（外部输入功率统计）。
 
 A multi-platform proxy client based on the Concord core. Simple to use, open source and ad-free.
 
