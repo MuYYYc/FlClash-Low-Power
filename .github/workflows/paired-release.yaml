@@ -1,0 +1,251 @@
+name: Paired low-power releases
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  GO_VERSION: '1.27.3'
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_SHA: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+
+jobs:
+  desktop:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-2022]
+        version: ['0.9.5', '0.9.7']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == '0.9.5' && '835a334398c4805e707f387750eb781e866babba' || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Prepare Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          choco install nasm --no-progress -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+          'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
+          if (!(Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --no-progress -y
+          }
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.2.app
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ runner.os == 'Windows' && 'master' || 'stable' }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Verify build inputs
+        shell: bash
+        run: |
+          grep -F "version: $VERSION+" pubspec.yaml
+          bundle=concord/assets/ca-certificates.crt
+          if [[ "$VERSION" == 0.9.5 ]]; then
+            bundle=core/Clash.Meta/component/ca/ca-certificates.crt
+          fi
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo "$CA_SHA  $bundle" | sha256sum -c -
+          else
+            echo "$CA_SHA  $bundle" | shasum -a 256 -c -
+          fi
+          flutter pub get
+      - name: Build Windows x64 and verify contents
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dart tool/package.dart windows --arch amd64 --targets exe,zip --env stable --tag "v$env:VERSION" --verbose
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $base = "dist/FlClash-$env:VERSION-windows-amd64"
+          if (!(Get-Item "$base-setup.exe").Length) { throw 'Missing installer' }
+          $zip = [IO.Compression.ZipFile]::OpenRead("$base-portable.zip")
+          try {
+            $names = @('FlClash.exe','FlClashCore.exe','FlClashHelperService.exe')
+            if ($env:VERSION -eq '0.9.7') { $names += 'concord_tsnet.dll' }
+            foreach ($name in $names) {
+              $entry = @($zip.Entries | Where-Object Name -eq $name)
+              if ($entry.Count -ne 1 -or !$entry[0].Length) { throw "Missing $name" }
+              $reader = [IO.BinaryReader]::new($entry[0].Open())
+              try {
+                $header = $reader.ReadBytes(4096)
+                $offset = [BitConverter]::ToInt32($header, 0x3c)
+                if ([BitConverter]::ToUInt16($header, $offset + 4) -ne 0x8664) { throw "Not x64: $name" }
+              } finally { $reader.Dispose() }
+            }
+          } finally { $zip.Dispose() }
+      - name: Build Apple Silicon app
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          FLUTTER_MACOS_ARM64_ONLY: ${{ matrix.version == '0.9.5' && 'true' || 'false' }}
+          FLUTTER_XCODE_ARCHS: arm64
+        run: |
+          test "$(uname -m)" = arm64
+          flutter build macos --release --dart-define=APP_ENV=stable --dart-define=RELEASE_TAG="v$VERSION"
+          app=build/macos/Build/Products/Release/FlClash.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          test -x "$app/Contents/MacOS/FlClashCore"
+          bash macos/packaging/release_arm64.sh --skip-build --app "$app" --output-dir dist
+          if [[ "$VERSION" == 0.9.7 ]]; then
+            hash=$(shasum -a 256 "$app/Contents/MacOS/libconcord_tsnet.dylib" | cut -d' ' -f1)
+            LC_ALL=C grep -aFq "$hash" "$app/Contents/MacOS/FlClashCore"
+          fi
+          mv "dist/FlClash-$VERSION.app.zip" "dist/FlClash-$VERSION-macos-arm64.app.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-${{ matrix.version }}-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.exe
+          compression-level: 0
+          if-no-files-found: error
+
+
+  android:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: current
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 835a334398c4805e707f387750eb781e866babba
+          path: legacy
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: true
+          link-to-sdk: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Build with a single runner-local temporary signing key
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for tree in legacy current; do
+            pushd "$tree"
+            test ! -e android/app/keystore.jks
+            version=$(yq -e '.version | split("+")[0]' pubspec.yaml)
+            yq -i '.version = (.version | split("+")[0]) + "+2026121801"' pubspec.yaml
+            bundle=concord/assets/ca-certificates.crt
+            library=libcore_jni.so
+            if [[ "$tree" == legacy ]]; then
+              bundle=core/Clash.Meta/component/ca/ca-certificates.crt
+              library=libclash.so
+            fi
+            curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+            echo "$CA_SHA  $bundle" | sha256sum -c -
+            flutter pub get
+            dart tool/package.dart android --arch arm64 --env stable --tag "v$version" --verbose
+            apk=(dist/*.apk)
+            test "${#apk[@]}" -eq 1
+            "$signer" verify --print-certs "${apk[0]}" | grep 'certificate SHA-256 digest:' > ../"$tree".cert
+            "$(dirname "$signer")/aapt" dump badging "${apk[0]}" > ../"$tree".badging
+            grep -F "package: name='com.follow.clash.dev' " ../"$tree".badging | cut -d"'" -f4 > ../"$tree".version
+            grep -E '^[0-9]+$' ../"$tree".version
+            unzip -Z1 "${apk[0]}" > ../"$tree".files
+            grep -Fx "lib/arm64-v8a/$library" ../"$tree".files
+            test "$(awk -F/ '/^lib\// {print $2}' ../"$tree".files | sort -u)" = arm64-v8a
+            if [[ "$tree" == legacy ]]; then
+              flutter clean
+              go clean -cache
+            fi
+            popd
+          done
+          cmp current.cert legacy.cert
+          cmp current.version legacy.version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-android
+          path: |
+            current/dist/*.apk
+            legacy/dist/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+
+  publish:
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: paired-*
+          path: packages
+          merge-multiple: true
+      - name: Verify complete sets and publish versioned releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for version in 0.9.5 0.9.7; do
+            mkdir "$version"
+            find packages -type f -name "FlClash-$version-*" -exec cp {} "$version/" \;
+            pushd "$version"
+            for suffix in macos-arm64.app.zip windows-amd64-setup.exe windows-amd64-portable.zip android-arm64.apk; do
+              test -s "FlClash-$version-$suffix"
+            done
+            sha256sum FlClash-* > SHA256SUMS
+            popd
+          done
+          for version in 0.9.5 0.9.7; do
+            if [[ "$version" == 0.9.5 ]]; then
+              sha=835a334398c4805e707f387750eb781e866babba
+              variant=compat
+              title='0.9.5 省电兼容版 · Mihomo'
+              description='基于原 0.9.5 省电分支，补齐数据库 v27 和订阅信任字段。仅此兼容版用于切回旧内核，原版 0.9.5 不适用。'
+            else
+              sha="$GITHUB_SHA"
+              variant=low-power
+              title='0.9.7 省电版 · Concord'
+              description='基于上游 v0.9.7-pre.1+1，保留省电和热点补丁。按正常版模式构建，不是上游正式版。'
+            fi
+            tag="v$version-$variant-$GITHUB_RUN_ID"
+            gh release create "$tag" "$version"/* --repo "$GITHUB_REPOSITORY" --target "$sha" \
+              --latest=false --title "$title" --notes "$description
+
+          同一设备、同一数据目录下切换。首次使用前请备份数据，切换前先停止代理并彻底退出。两版内核功能不同，新内核专属配置请在新版编辑。
+          - macOS：仅 Apple Silicon，临时签名，未公证。
+          - Windows：x64 安装版和便携版，请保持相同的数据目录，使用 TUN 时可能需要重新授权。
+          - Android：仅 arm64，两个 APK 共用本次构建临时签名，后续构建不保证可覆盖安装。
+          - 配套版本与校验信息：[本次构建]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)。"
+          done
