@@ -661,6 +661,12 @@ class SetupAction extends _$SetupAction {
         : profileBase?.base.config ?? await _core.readConfig(profileId);
     final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
     final rules = isCustom ? setupState.rules : <Rule>[];
+    if (setupState.profileType == ProfileType.url) {
+      rawConfig = sanitizeSubscriptionConfig(
+        rawConfig,
+        trustInbounds: setupState.trustInbounds,
+      ).config;
+    }
     if (hasScript) {
       rawConfig = await handleEvaluate(scriptContent!, rawConfig);
     }

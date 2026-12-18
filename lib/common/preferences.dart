@@ -132,7 +132,32 @@ class Preferences {
 
   Future<bool> saveConfig(Config config) async {
     final preferences = await _store.value;
-    return preferences?.setString(configKey, json.encode(config)) ?? false;
+    if (preferences == null) return false;
+    final previous = await getConfigMap();
+    if (previous == null || !previous.containsKey('tailscale')) {
+      return preferences.setString(configKey, json.encode(config));
+    }
+    final saved = config.toJson()..['tailscale'] = previous['tailscale'];
+    void keep(String section, Map<String, dynamic> values) {
+      final old = previous[section];
+      if (old is! Map<String, dynamic>) return;
+      saved[section] = {...old, ...values};
+    }
+
+    final app = config.appSettingProps.toJson();
+    final oldApp = previous['appSettingProps'];
+    if (oldApp is Map<String, dynamic> &&
+        oldApp['dashboardWidgets'] is List &&
+        listEquals(
+          config.appSettingProps.dashboardWidgets,
+          AppSettingProps.safeFromJson(oldApp).dashboardWidgets,
+        )) {
+      app['dashboardWidgets'] = oldApp['dashboardWidgets'];
+    }
+    keep('appSettingProps', app);
+    keep('themeProps', config.themeProps.toJson());
+    keep('patchClashConfig', config.patchClashConfig.toJson());
+    return preferences.setString(configKey, json.encode(saved));
   }
 
   Future<SystemDnsRecord?> getSystemDnsRecord() async {

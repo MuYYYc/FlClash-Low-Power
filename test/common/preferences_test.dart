@@ -72,6 +72,44 @@ void main() {
       expect(restored.excludeSSIDs, ['home']);
     });
 
+    test(
+      'keeps Concord options without reviving removed host entries',
+      () async {
+        final original = {
+          'tailscale': {'enable': true, 'hostname': 'example'},
+          'appSettingProps': {
+            'dashboardWidgets': ['currentOutbound', 'usageToday'],
+            'trafficStatistics': false,
+            'requestsView': {'segment': 'connections'},
+          },
+          'themeProps': {'filledPrefixIcons': true},
+          'patchClashConfig': {
+            'external-controller-cors': false,
+            'hosts': {'a.test': '127.0.0.1'},
+          },
+        };
+        await store.setString(configKey, json.encode(original));
+        final config = (await preferences.getConfig())!;
+        await preferences.saveConfig(
+          config.copyWith(
+            currentProfileId: 37,
+            patchClashConfig: config.patchClashConfig.copyWith(hosts: {}),
+          ),
+        );
+        final saved = (await preferences.getConfigMap())!;
+        expect(saved['currentProfileId'], 37);
+        expect(saved['tailscale'], original['tailscale']);
+        final app = saved['appSettingProps'] as Map;
+        expect(app['trafficStatistics'], isFalse);
+        expect(app['dashboardWidgets'], ['currentOutbound', 'usageToday']);
+        expect(app['requestsView'], {'segment': 'connections'});
+        expect((saved['themeProps'] as Map)['filledPrefixIcons'], isTrue);
+        final patch = saved['patchClashConfig'] as Map;
+        expect(patch['external-controller-cors'], isFalse);
+        expect(patch['hosts'], isEmpty);
+      },
+    );
+
     test('getConfigMap returns null for malformed JSON', () async {
       await store.setString(configKey, 'not-json');
 

@@ -166,6 +166,61 @@ Map<String, dynamic> inboundConfigOf(
   'skip-auth-prefixes': const <String>[],
 };
 
+void _turnOff(Map config, String key, Object value) {
+  if (config.containsKey(key)) {
+    config[key] = value;
+  }
+}
+
+int _disableInbounds(Map config) {
+  int entries(Object? value) => value is List ? value.length : 0;
+  int url(Object? value) => value is String && value.isNotEmpty ? 1 : 0;
+
+  final tuic = config['tuic-server'];
+  final count =
+      entries(config['listeners']) +
+      entries(config['tunnels']) +
+      url(config['ss-config']) +
+      url(config['vmess-config']) +
+      (tuic is Map && tuic['enable'] == true ? 1 : 0);
+  _turnOff(config, 'listeners', <Object>[]);
+  _turnOff(config, 'tunnels', <Object>[]);
+  _turnOff(config, 'ss-config', '');
+  _turnOff(config, 'vmess-config', '');
+  _turnOff(config, 'tuic-server', {'enable': false});
+  return count;
+}
+
+void _disableSystemEffects(Map config) {
+  _turnOff(config, 'iptables', {'enable': false});
+  final ntp = config['ntp'];
+  final writeToSystem = NtpOverrideKey.writeToSystem.path;
+  if (ntp is Map && ntp.containsKey(writeToSystem)) {
+    config['ntp'] = {...Map<String, dynamic>.from(ntp), writeToSystem: false};
+  }
+}
+
+({Map<String, dynamic> config, int ignoredInbounds}) sanitizeSubscriptionConfig(
+  Map<String, dynamic> rawConfig, {
+  required bool trustInbounds,
+}) {
+  final sanitized = Map<String, dynamic>.from(rawConfig);
+  final ignoredInbounds = trustInbounds ? 0 : _disableInbounds(sanitized);
+  _disableSystemEffects(sanitized);
+  final tls = sanitized['tls'];
+  if (tls is Map) {
+    final nextTls = Map<String, dynamic>.from(tls)
+      ..remove('custom-certificates')
+      ..remove('custom-certifactes');
+    if (nextTls.isEmpty) {
+      sanitized.remove('tls');
+    } else {
+      sanitized['tls'] = nextTls;
+    }
+  }
+  return (config: sanitized, ignoredInbounds: ignoredInbounds);
+}
+
 Future<RealProfile> makeRealProfileTask(MakeRealProfileState data) async {
   return compute<MakeRealProfileState, RealProfile>(_makeRealProfileTask, data);
 }
