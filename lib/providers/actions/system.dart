@@ -162,8 +162,8 @@ class SystemAction extends _$SystemAction {
 
   void updateTun() {
     ref
-        .read(patchClashConfigProvider.notifier)
-        .update((state) => state.copyWith.tun(enable: !state.tun.enable));
+        .read(setupActionProvider.notifier)
+        .setTun(!ref.read(effectiveTunProvider));
   }
 
   void updateSystemProxy() {

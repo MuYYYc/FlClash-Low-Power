@@ -19,7 +19,7 @@ use windows_sys::Win32::Networking::WinSock::{
     IpSuffixOriginRandom, AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_INET,
 };
 
-use super::facts::{moved, published, windows_address, DefaultRoute, Reading};
+use super::facts::{moved, published, routable, DefaultRoute, Reading};
 use super::Notifier;
 use crate::api::network::NetworkState;
 
@@ -137,7 +137,7 @@ fn addresses(connected: &HashMap<(u64, u16), u32>) -> Option<BTreeSet<(u64, IpAd
                 connected.get(&(interface, row.Address.si_family))?;
                 let temporary = row.SuffixOrigin == IpSuffixOriginRandom;
                 let (address, prefix) =
-                    windows_address(ip_of(&row.Address)?, row.OnLinkPrefixLength, temporary)?;
+                    routable(ip_of(&row.Address)?, row.OnLinkPrefixLength, temporary)?;
                 Some((interface, address, prefix))
             })
             .collect();
