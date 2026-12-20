@@ -40,7 +40,7 @@ class HotspotSharingSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = context.appLocalizations;
     final state = ref.watch(hotspotControllerProvider);
-    final safeMode = ref.watch(safeModeProvider);
+    final safeMode = ref.watch(isDeveloperBuildProvider);
     final ready = ref.watch(hotspotReadyProvider);
     final supported = ref.watch(hotspotSupportedProvider);
     return generateSection(

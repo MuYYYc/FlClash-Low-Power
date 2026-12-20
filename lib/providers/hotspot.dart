@@ -45,7 +45,7 @@ class HotspotController extends Notifier<HotspotSnapshot> {
   int _settledRevision = 0;
 
   bool get _allowed =>
-      ref.read(hotspotSupportedProvider) && !ref.read(safeModeProvider);
+      ref.read(hotspotSupportedProvider) && !ref.read(isDeveloperBuildProvider);
 
   @override
   HotspotSnapshot build() {

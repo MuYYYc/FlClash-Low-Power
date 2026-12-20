@@ -48,7 +48,7 @@ void main() {
         hotspotBackendProvider.overrideWithValue(backend),
         hotspotSupportedProvider.overrideWithValue(true),
         hotspotReadyProvider.overrideWithValue(ready),
-        safeModeProvider.overrideWithValue(safeMode),
+        isDeveloperBuildProvider.overrideWithValue(safeMode),
       ],
     );
   }
@@ -240,7 +240,7 @@ void main() {
       hotspotBackendProvider.overrideWithValue(backend),
       hotspotSupportedProvider.overrideWithValue(true),
       hotspotReadyProvider.overrideWithValue(false),
-      safeModeProvider.overrideWithValue(false),
+      isDeveloperBuildProvider.overrideWithValue(false),
     ]);
     await container.pump();
     await Future<void>.delayed(Duration.zero);

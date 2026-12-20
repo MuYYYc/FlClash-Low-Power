@@ -1,151 +1,33 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/database/database.dart' as db;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/state.dart';
-import 'package:flutter/widgets.dart' show Locale, debugPrint;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:path/path.dart' show join;
 import 'package:riverpod/riverpod.dart';
 
-import '../helpers/app_paths.dart';
 import '../helpers/core_mocks.dart';
 import '../helpers/module_reads.dart';
-import '../helpers/test_profiles.dart';
+import '../helpers/resource_refresh_fixture.dart';
 
-class _Setup extends SetupAction {
-  int applies = 0;
+void main() => _RefreshTests().register();
 
-  @override
-  void applyProfileDebounce({bool silence = false, bool force = false}) {
-    applies++;
-  }
-}
-
-void main() {
-  late Directory home;
-  late File sqlite;
-  late db.Database store;
-  late ProviderContainer container;
-  late _Setup setup;
-  late CoreMocks mocks;
-  late HttpServer server;
-  final holds =
-      <String, ({Completer<void> arrived, Completer<void> release})>{};
-  ({Completer<void> arrived, Completer<void> release}) hold(String key) =>
-      holds[key] = (arrived: Completer(), release: Completer());
-  final requests = <String>[];
-  final bodies = <String, String>{};
-  final old = DateTime.utc(2000);
-  String url(String key) => 'http://127.0.0.1:${server.port}/$key';
-  late String blocked;
-
-  setUpAll(() {
-    loadAppLocalizations(const Locale('en'));
-    globalState.packageInfo = PackageInfo(
-      appName: 'FlClash',
-      packageName: 'com.follow.clash',
-      version: '1.0.0',
-      buildNumber: '1',
-    );
-  });
-
-  setUp(() async {
-    final overrides = HttpOverrides.current;
-    HttpOverrides.global = null;
-    addTearDown(() => HttpOverrides.global = overrides);
-    home = await Directory.systemTemp.createTemp('resources');
-    addTearDown(() => home.delete(recursive: true));
-    await useAppPaths(home);
-    final previous = db.database;
-    sqlite = File('${home.path}/resources.sqlite');
-    store = db.database = db.Database.onFile(sqlite);
-    addTearDown(() async {
-      db.database = previous;
-      await store.close();
-    });
-    setup = _Setup();
-    mocks = coreMocks();
-    final profile = Profile.normal().copyWith(scriptId: 2);
-    container = ProviderContainer(
-      overrides: [
-        currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
-        profilesProvider.overrideWith(
-          () => TestProfiles([profile, Profile.normal().copyWith(scriptId: 2)]),
-        ),
-        coreHandlerProvider.overrideWith((_) => mocks.controller),
-        setupActionProvider.overrideWith(() => setup),
-      ],
-    );
-    addTearDown(container.dispose);
-    globalState.container = container;
-    container.listen(patchClashConfigProvider, (_, _) {});
-    requests.clear();
-    bodies
-      ..clear()
-      ..addAll({'a': 'first', 'u': 'stale', 'v': 'new'});
-    blocked = 'a';
-    holds.clear();
-    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() async {
-      for (final gate in holds.values) {
-        if (!gate.release.isCompleted) gate.release.complete();
-      }
-      await server.close(force: true);
-    });
-    server.listen((request) async {
-      final key = request.uri.pathSegments.single;
-      requests.add(key);
-      final gate = holds[key];
-      if (gate != null && !gate.arrived.isCompleted) {
-        gate.arrived.complete();
-        await gate.release.future;
-      }
-      if (!bodies.containsKey(key)) {
-        request.response.statusCode = HttpStatus.notFound;
-      }
-      if (key == 'u') {
-        request.response.headers.set(
-          'subscription-userinfo',
-          'download=8; total=32',
-        );
-      }
-      request.response.write(bodies[key]);
-      await request.response.close();
-    });
-  });
-
-  Future<void> during(Future<void> work, Future<void> Function() edit) async {
-    final (:arrived, :release) = hold(blocked);
-    try {
-      await Future.any([arrived.future, work]);
-      expect(arrived.isCompleted, isTrue, reason: 'no request for $blocked');
-      await edit();
-    } finally {
-      release.complete();
-      await work;
-    }
+class _RefreshTests extends ResourceRefreshFixture {
+  void register() {
+    setUpAll(initialize);
+    setUp(prepare);
+    _scripts();
+    _iconSets();
+    _modules();
   }
 
-  Future<void> reopen() async {
-    await store.close();
-    store = db.database = db.Database.onFile(sqlite);
-    requests.clear();
-  }
-
-  Future<void> batch() =>
-      container.read(resourcesActionProvider.notifier).autoUpdate();
-
-  group('WSF01', () {
+  void _scripts() => group('WSF01', () {
     late ScriptsAction action;
     late Script b;
     late File file;
@@ -410,230 +292,8 @@ void main() {
       },
     );
   });
-  group('profiles', () {
-    late Profile remote;
-    late File file;
-    late ProfilesAction action;
-    late TestProfiles profiles;
 
-    setUp(() async {
-      when(
-        () => mocks.api.readConfig(any()),
-      ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
-      remote = Profile.normal(url: url('u')).copyWith(lastUpdateDate: old);
-      profiles = container.read(profilesProvider.notifier) as TestProfiles;
-      profiles.put(remote);
-      file = await (await remote.file).create(recursive: true);
-      await file.writeAsString('old');
-      action = container.read(profilesActionProvider.notifier);
-      blocked = 'u';
-    });
-
-    Profile? saved() => container.read(profilesProvider).getProfile(remote.id);
-
-    test(
-      'identical bytes only advance the check and quota, not the file or Core',
-      () async {
-        container.listen(currentProfileIdProvider, (_, _) {});
-        container.read(currentProfileIdProvider.notifier).value = remote.id;
-        bodies['u'] = 'old';
-        await file.setLastModified(old);
-        await batch();
-        await batch();
-        expect(requests, ['u']);
-        expect(saved()!.lastUpdateDate, old);
-        expect((await file.lastModified()).toUtc(), old);
-        final info = saved()!.subscriptionInfo!;
-        expect(info.usage, 0.25);
-        expect(info.checkedAt, isNotNull);
-        final restored = Profile.fromJson(jsonDecode(jsonEncode(saved()!)));
-        expect(
-          restored.nextRefresh,
-          info.checkedAt!.add(remote.autoUpdateDuration),
-        );
-        expect(setup.applies, 0);
-        verifyNever(() => mocks.api.readConfig(any()));
-
-        await action.updateProfile(saved()!);
-        verify(() => mocks.api.readConfig(any())).called(1);
-        expect(setup.applies, 1);
-        expect(saved()!.subscriptionInfo!.checkedAt, isNull);
-      },
-    );
-
-    test(
-      'a same-length change still validates and replaces the file',
-      () async {
-        bodies['u'] = 'new';
-        await batch();
-        verify(() => mocks.api.readConfig(any())).called(1);
-        expect(await file.readAsString(), 'new');
-        expect(saved()!.lastUpdateDate!.isAfter(old), isTrue);
-      },
-    );
-
-    test(
-      'a referenced subscription only forces a reload after content changes',
-      () async {
-        final custom = Profile.custom();
-        container.listen(currentProfileIdProvider, (_, _) {});
-        await store.profiles.put(custom.toCompanion());
-        profiles.put(custom);
-        container.read(currentProfileIdProvider.notifier).value = custom.id;
-        await store.proxyGroups.put(
-          ProxyGroup(
-            id: 1,
-            name: 'Auto',
-            type: GroupType.URLTest,
-            use: [remote.realLabel],
-            order: 'a',
-          ).toCompanion(custom.id),
-        );
-        bodies['u'] = 'old';
-        await batch();
-        await pumpEventQueue();
-        expect(setup.applies, 0);
-        profiles.put(remote);
-        bodies['u'] = 'new';
-        await batch();
-        await pumpEventQueue();
-        expect(setup.applies, 1);
-      },
-    );
-
-    test('a pending download validates with the current Core', () async {
-      final previous = mocks;
-      await during(batch(), () async {
-        mocks = coreMocks();
-        when(
-          () => mocks.api.readConfig(any()),
-        ).thenAnswer((_) async => const ConfigReadOutput(config: {}));
-        container.invalidate(coreHandlerProvider);
-      });
-      verifyNever(() => previous.api.readConfig(any()));
-      verify(() => mocks.api.readConfig(any())).called(1);
-      expect(await file.readAsString(), 'stale');
-    });
-
-    test('a download lands on the profile it was started for', () async {
-      await batch();
-      expect(requests, ['u']);
-      expect(await file.readAsString(), 'stale');
-      expect(saved()!.lastUpdateDate!.isAfter(old), isTrue);
-    });
-
-    test(
-      'a download from a replaced URL changes neither file nor row',
-      () async {
-        final moved = remote.copyWith(url: url('v'));
-        await during(batch(), () async => profiles.put(moved));
-        expect(await file.readAsString(), 'old');
-        expect(saved(), moved);
-        expect(setup.applies, 0);
-      },
-    );
-
-    for (final edit in ['saved', 'refused']) {
-      test('F2207 a download that outlasts a $edit edit '
-          '${edit == 'saved' ? 'leaves it' : 'still lands'}', () async {
-        when(() => mocks.api.readConfig(any())).thenAnswer((call) async {
-          if (File(
-                call.positionalArguments.single as String,
-              ).readAsStringSync() ==
-              'bad') {
-            throw const CoreMethodException(code: 'rejected', message: 'bad');
-          }
-          return const ConfigReadOutput(config: {});
-        });
-        when(() => mocks.api.convertSubscription(any())).thenThrow(Exception());
-        final edited = remote.copyWith(autoUpdate: false);
-        await during(batch(), () async {
-          final saving = action.saveContent(
-            edited,
-            utf8.encode(edit == 'saved' ? 'mine' : 'bad'),
-          );
-          edit == 'saved'
-              ? await saving
-              : await expectLater(saving, throwsA(isA<MessageException>()));
-        });
-
-        expect(saved()!.autoUpdate, edit != 'saved');
-        expect(await file.readAsString(), edit == 'saved' ? 'mine' : 'stale');
-        expect(container.read(isUpdatingProvider(remote.updatingKey)), false);
-      });
-    }
-
-    group('F2224 updating every subscription by hand', () {
-      late Profile later;
-      late File laterFile;
-
-      setUp(() async {
-        TestWidgetsFlutterBinding.ensureInitialized();
-        HttpOverrides.global = null;
-        later = Profile.normal(url: url('v'));
-        profiles.put(later);
-        laterFile = await (await later.file).create(recursive: true);
-        await laterFile.writeAsString('old');
-      });
-
-      test('leaves a config saved while an earlier one downloads', () async {
-        final gate = hold('v');
-        final edited = later.copyWith(autoUpdate: false);
-        await during(action.updateProfiles(), () async {
-          await action.saveContent(edited, utf8.encode('mine'));
-          gate.release.complete();
-        });
-
-        expect(await laterFile.readAsString(), 'mine');
-        expect(container.read(profileProvider(later.id))!.autoUpdate, false);
-        expect(container.read(updatingKeysProvider), isEmpty);
-      });
-
-      test('refreshes one whose automatic updates are off', () async {
-        profiles.put(remote.copyWith(autoUpdate: false));
-        await action.updateProfiles();
-        expect(await file.readAsString(), 'stale');
-        expect(await laterFile.readAsString(), 'new');
-      });
-
-      test('goes on past one that fails and reports it once', () async {
-        bodies.remove('u');
-        final logs = <String>[];
-        final previous = debugPrint;
-        addTearDown(() => debugPrint = previous);
-        debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
-
-        await action.updateProfiles();
-
-        expect(await file.readAsString(), 'old');
-        expect(await laterFile.readAsString(), 'new');
-        expect(
-          logs.where((line) => line.contains('banner: ')).single,
-          contains(remote.realLabel),
-        );
-      });
-    });
-
-    test('a subscription saved while it waits its turn is not fetched by the '
-        'automatic update', () async {
-      final later = Profile.normal(url: url('v')).copyWith(lastUpdateDate: old);
-      profiles.put(later);
-      final laterFile = await (await later.file).create(recursive: true);
-      await during(
-        batch(),
-        () => action.saveContent(later, utf8.encode('mine')),
-      );
-      expect(requests, ['u']);
-      expect(await laterFile.readAsString(), 'mine');
-    });
-
-    test('a download for a deleted profile writes no file', () async {
-      await during(action.updateProfile(remote), () => profiles.del(remote.id));
-      expect(await file.exists(), isFalse);
-      expect(saved(), isNull);
-    });
-  });
-  group('WSF02', () {
+  void _iconSets() => group('WSF02', () {
     late IconSetsAction action;
     late IconSet b;
     String gallery(String key) =>
@@ -826,7 +486,8 @@ void main() {
       expect((await store.iconSetsDao.query().get()).map((row) => row.id), [1]);
     });
   });
-  group('WSF03', () {
+
+  void _modules() => group('WSF03', () {
     late MitmModulesAction action;
     late MitmModule b;
     late File file;
@@ -989,6 +650,62 @@ void main() {
       });
     }
 
+    for (final asks in [false, true]) {
+      test(
+        'setup leaves a module whose read fails out of force, asks: $asks',
+        () async {
+          await file.writeAsStringAtomically('plain');
+          final row = b.copyWith(accepted: null, asksConsent: asks);
+          await store.mitmModulesDao.putAll([row.toCompanion()]);
+          container.invalidate(mitmModulesProvider);
+          await container.read(mitmModulesProvider.future);
+          stubModuleReads(api, (_, _) => throw StateError('offline'));
+          container.listen(setupStateProvider(null), (_, _) {});
+
+          final setup = await container.read(setupStateProvider(null).future);
+
+          expect(
+            setup.mitmModules.singleWhere((m) => m.name == '2').text,
+            isNull,
+          );
+          expect(
+            (await store.mitmModulesDao.get(b.id).getSingle()).enabled,
+            isTrue,
+          );
+        },
+      );
+    }
+
+    test('a failed read is tried again, further apart each time', () async {
+      await file.writeAsStringAtomically('plain');
+      final clock = Stopwatch()..start();
+      final reads = <Duration>[];
+      stubModuleReads(api, (_, _) {
+        reads.add(clock.elapsed);
+        if (reads.length != 3) throw StateError('busy');
+        return moduleRead();
+      });
+      container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+      final recovered = Completer<void>();
+      final content = mitmModuleContentProvider(b.id);
+      container.listen(content, (_, next) {
+        if (next is AsyncData && next.value != null && !recovered.isCompleted) {
+          recovered.complete();
+        }
+      }, onError: (_, _) {});
+      await expectLater(container.read(content.future), throwsStateError);
+      expect(reads, hasLength(1));
+
+      await recovered.future.timeout(const Duration(seconds: 15));
+
+      expect(reads, hasLength(3));
+      expect(
+        reads[2] - reads[1],
+        greaterThan(const Duration(milliseconds: 1500)),
+      );
+      expect(await container.read(content.future), isNotNull);
+    });
+
     for (final risk in ['script', 'network', 'safe']) {
       test(
         'F2171 setup applies consent to the recovered $risk module',
@@ -1012,7 +729,8 @@ void main() {
           container.listen(setupStateProvider(null), (_, _) {});
           Future<bool> effective() async {
             final setup = await container.read(setupStateProvider(null).future);
-            return setup.mitmModules.singleWhere((m) => m.name == '2').enabled;
+            return setup.mitmModules.singleWhere((m) => m.name == '2').text !=
+                null;
           }
 
           expect(await effective(), risk == 'safe');

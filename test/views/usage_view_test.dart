@@ -30,24 +30,23 @@ UsageSample _sample(DateTime slot, String app, {bool direct = false}) =>
 
 Future<void> _settle(WidgetTester tester) async {
   for (var turn = 0; turn < 6; turn++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 300));
+    await _advance(tester, 20, 300);
   }
+}
+
+Future<void> _advance(WidgetTester tester, int realMs, int testMs) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(Duration(milliseconds: realMs)),
+  );
+  await tester.pump(Duration(milliseconds: testMs));
 }
 
 // Drift answers on real async time while the view advances on the test
 // clock, so each turn yields to both.
 Future<void> _until(WidgetTester tester, bool Function() holds) async {
   for (var turn = 0; !holds(); turn++) {
-    if (turn == 100) {
-      fail('the expected state never came');
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
+    if (turn == 100) fail('the expected state never came');
+    await _advance(tester, 10, 50);
   }
 }
 
@@ -61,9 +60,7 @@ class _CountingUsageAction extends UsageAction {
 }
 
 void main() {
-  setUp(() {
-    usageDatabase = UsageDatabase(NativeDatabase.memory());
-  });
+  setUp(() => usageDatabase = UsageDatabase(NativeDatabase.memory()));
 
   testWidgets('takes once as it is shown and each time it is shown again, and '
       'leaves the minutes to the app', (tester) async {
@@ -96,11 +93,12 @@ void main() {
     await tester.pump();
     expect(usage.collects, 2);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.hidden);
     await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.resumed);
     await tester.pump();
     expect(usage.collects, 3);
     await tester.pump(const Duration(minutes: 5));
@@ -745,6 +743,71 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(usageDatabase.close);
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  for (final failing in [false, true]) {
+    testWidgets('a tap on the chart left from the last period does nothing '
+        'while the next one reads (rankings ${failing ? 'failing' : 'read'})', (
+      tester,
+    ) async {
+      addTearDown(usageDatabase.close);
+      tester.view.physicalSize = const Size(400, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      final week = Completer<void>();
+      await tester.pumpWidget(
+        TestApp(
+          overrides: [
+            packageIconSourceProvider.overrideWithValue(null),
+            usageActionProvider.overrideWith(_CountingUsageAction.new),
+            usageBarsProvider.overrideWith(
+              (_, range) => Stream.value(
+                List.filled(range.barCount, const UsageSum(proxyDown: 1024)),
+              ),
+            ),
+            usageTopProvider.overrideWith((_, args) async* {
+              if (args.$2 != args.$3) {
+                await week.future;
+                if (failing) {
+                  throw StateError('unreadable');
+                }
+              }
+              yield (rows: const <UsageRank>[], count: 0);
+            }),
+          ],
+          child: const UsageView(),
+        ),
+      );
+      await _until(tester, () => _shows(find.byType(UsageSummary)));
+      UsageSummary summary() =>
+          tester.widget<UsageSummary>(find.byType(UsageSummary));
+      expect(summary().range.period, UsagePeriod.day);
+
+      await tester.tap(find.text('Week'));
+      await tester.pump();
+      final hour = find.bySemanticsLabel(RegExp(r' 12:00 – 13:00, '));
+      expect(hour, findsOneWidget);
+      await tester.tap(hour);
+      await tester.pump();
+      expect(summary().range.period, UsagePeriod.day);
+      expect(summary().selected, isNull);
+
+      week.complete();
+      await _until(tester, () => summary().range.period == UsagePeriod.week);
+      expect(summary().selected, isNull);
+      final day = find.bySemanticsLabel(
+        RegExp(
+          '^${DateFormat.MMMd('en').format(summary().range.dateOfBar(2))} ',
+        ),
+      );
+      await tester.tap(day);
+      await _until(tester, () => summary().selected == 2);
+
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });
   }

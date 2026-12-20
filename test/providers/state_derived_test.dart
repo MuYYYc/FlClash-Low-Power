@@ -912,12 +912,12 @@ void main() {
     expect(container.read(proxyStateProvider).isStart, isFalse);
   });
 
-  test('safe mode keeps every host integration off', () async {
+  test('a Developer build keeps every host integration off', () async {
     loadAppLocalizations(const Locale('en'));
     final scoped = ProviderContainer(
       overrides: [
         profilesProvider.overrideWith(TestProfiles.new),
-        safeModeProvider.overrideWithValue(true),
+        isDeveloperBuildProvider.overrideWithValue(true),
       ],
     );
     addTearDown(scoped.dispose);
@@ -955,7 +955,7 @@ void main() {
         );
 
     final tray = scoped.read(trayStateProvider);
-    expect(tray.safeMode, isTrue);
+    expect(tray.developerBuild, isTrue);
     expect(tray.showTrayTitle, isTrue);
     expect(tray.hotKeys.keys, [HotAction.view]);
     expect(scoped.read(trayTitleStateProvider).showTrayTitle, isTrue);
@@ -965,14 +965,14 @@ void main() {
     expect(vpnOptions.systemProxy, isFalse);
   });
 
-  test('the shared state carries the host settings a native start applies, '
-      'and safe mode keeps the controller closed', () {
+  test('the shared state carries the controller a native start replays, '
+      'and a Developer build keeps it closed', () {
     loadAppLocalizations(const Locale('en'));
-    ProviderContainer scopedWith({required bool safeMode}) {
+    ProviderContainer scopedWith({required bool developerBuild}) {
       final scoped = ProviderContainer(
         overrides: [
           profilesProvider.overrideWith(TestProfiles.new),
-          safeModeProvider.overrideWithValue(safeMode),
+          isDeveloperBuildProvider.overrideWithValue(developerBuild),
           hostCredentialProvider.overrideWithValue('h:s'),
         ],
       );
@@ -983,23 +983,19 @@ void main() {
           .update(
             (state) => state.copyWith(
               externalController: ExternalControllerStatus.open,
+              externalControllerCors: true,
               secret: 's',
             ),
           );
       return scoped;
     }
 
-    final host = scopedWith(
-      safeMode: false,
-    ).read(sharedStateProvider).setupParams.host!;
-    expect(host['externalController'], '127.0.0.1:9090');
-    expect(host['secret'], 's');
-    expect(host['hostCredential'], 'h:s');
-    final safe = scopedWith(
-      safeMode: true,
-    ).read(sharedStateProvider).setupParams.host!;
-    expect(safe['externalController'], '');
-    expect(safe['hostCredential'], 'h:s');
+    final open = scopedWith(developerBuild: false).read(sharedStateProvider);
+    expect(open.externalController, '127.0.0.1:9090');
+    expect(open.externalControllerCors, isTrue);
+    expect(open.toJson(), isNot(contains('secret')));
+    final safe = scopedWith(developerBuild: true).read(sharedStateProvider);
+    expect(safe.externalController, '');
   });
 
   test('the shared state tells the service whether MITM is on', () {
@@ -1251,19 +1247,15 @@ void main() {
       ),
     ];
 
-    trayPort = AppTray.forPlatform(isMacOS: false, isWindows: true);
-    final plain = container.listen(trayStateProvider, (_, _) {});
-    expect(plain.read().groups, isEmpty);
-    expect(container.read(currentGroupsStateProvider.exists), isFalse);
-    expect(container.read(selectedProxyNameProvider('G').exists), isFalse);
-    plain.close();
-
-    trayPort = AppTray.forPlatform(isMacOS: true, isWindows: false);
-    container.invalidate(trayStateProvider);
-    final mac = container.listen(trayStateProvider, (_, _) {});
-    expect(mac.read().groups, isEmpty);
-    expect(container.read(currentGroupsStateProvider.exists), isFalse);
-    expect(container.read(selectedProxyNameProvider('G').exists), isFalse);
+    for (final mac in [false, true]) {
+      trayPort = AppTray.forPlatform(isMacOS: mac, isWindows: !mac);
+      container.invalidate(trayStateProvider);
+      final tray = container.listen(trayStateProvider, (_, _) {});
+      expect(tray.read().groups, isEmpty);
+      expect(container.read(currentGroupsStateProvider.exists), isFalse);
+      expect(container.read(selectedProxyNameProvider('G').exists), isFalse);
+      tray.close();
+    }
   });
 
   test('a hidden tray title does not follow the traffic', () {

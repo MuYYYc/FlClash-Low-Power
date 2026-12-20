@@ -82,7 +82,7 @@ class WindowsHotspotBackend implements HotspotBackend {
 
   @override
   Future<HotspotSnapshot> execute(HotspotCommand command) async {
-    if (safeModeBuild || !Platform.isWindows) {
+    if (developerBuild || !Platform.isWindows) {
       throw StateError('Hotspot control is unavailable in this build');
     }
     final directory = p.join(await appPath.homeDirPath, 'hotspot');

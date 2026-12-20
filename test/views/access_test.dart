@@ -15,6 +15,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/access_system_action.dart';
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
@@ -43,51 +44,6 @@ final _packages = [
   _package('com.example.offline', label: 'Offline', internet: false),
 ];
 
-class _TestSystemAction extends SystemAction {
-  bool installedAppsPermissionGranted = true;
-  bool grantOnRequest = true;
-  int requestCount = 0;
-  int loadCount = 0;
-  int openAppSettingsCount = 0;
-  List<Package> grantedPackages = const [];
-  Error? chinaPackagesError;
-  List<String> chinaPackages = const [];
-
-  @override
-  Future<List<String>> getChinaPackageNames() async {
-    if (chinaPackagesError case final error?) {
-      throw error;
-    }
-    return chinaPackages;
-  }
-
-  @override
-  Future<List<Package>> getPackages() async {
-    loadCount++;
-    if (installedAppsPermissionGranted && grantedPackages.isNotEmpty) {
-      ref.read(packagesProvider.notifier).value = grantedPackages;
-    }
-    return ref.read(packagesProvider);
-  }
-
-  @override
-  Future<bool> isInstalledAppsPermissionGranted() async =>
-      installedAppsPermissionGranted;
-
-  @override
-  Future<bool> requestInstalledAppsPermission() async {
-    requestCount++;
-    installedAppsPermissionGranted = grantOnRequest;
-    return grantOnRequest;
-  }
-
-  @override
-  Future<bool?> openAppSettings() async {
-    openAppSettingsCount++;
-    return true;
-  }
-}
-
 Future<void> openBarMenu(WidgetTester tester) async {
   await tester.tap(
     find.descendant(
@@ -102,10 +58,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late ProviderContainer container;
-  late _TestSystemAction systemAction;
+  late AccessSystemAction systemAction;
 
   setUp(() {
-    systemAction = _TestSystemAction();
+    systemAction = AccessSystemAction();
     container = ProviderContainer(
       overrides: [
         profilesProvider.overrideWith(TestProfiles.new),

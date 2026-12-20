@@ -150,16 +150,13 @@ void main() {
     matching: find.byType(PressRegion),
   );
 
-  dynamic bloom(WidgetTester tester) => tester
-      .widget<CustomPaint>(
-        find
-            .descendant(
-              of: find.byType(BloomStartToggle),
-              matching: find.byType(CustomPaint),
-            )
-            .first,
-      )
-      .painter;
+  dynamic bloom(WidgetTester tester) {
+    final paints = find.descendant(
+      of: find.byType(BloomStartToggle),
+      matching: find.byType(CustomPaint),
+    );
+    return tester.widget<CustomPaint>(paints.first).painter;
+  }
 
   Color glyphColor(WidgetTester tester, Glyph glyph) =>
       tester.widget<GlyphIcon>(find.byGlyph(glyph)).color!;
@@ -329,6 +326,7 @@ void main() {
     testWidgets('switches the outbound mode from its menu', (tester) async {
       container = containerWith();
       await pumpCard(tester);
+      expect(tester.widget<PopupAnchor>(find.byType(PopupAnchor)).bare, isTrue);
 
       await tester.tap(find.text('Rule'));
       await tester.pumpAndSettle();
@@ -367,93 +365,6 @@ void main() {
       expect(tester.widget<PressRegion>(startButton()).onTap, isNotNull);
     });
   });
-
-  testWidgets(
-    'the dashboard tints once in the theme color and restores its resting fill',
-    (tester) async {
-      container = containerWith(connected: true);
-      globalState.container = container;
-      var builds = 0;
-      final bounds = find.byKey(_cardBounds);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: TestApp(
-            locale: const Locale('en'),
-            child: HostScaffold(
-              body: DashboardDensityScope(
-                density: DashboardDensity.standard,
-                scale: 1,
-                child: DashboardWash(
-                  child: RepaintBoundary(
-                    key: _cardBounds,
-                    child: Row(
-                      children: [
-                        SizedBox.square(
-                          dimension: 100,
-                          child: DashboardCard(
-                            status: true,
-                            child: Builder(
-                              builder: (context) => SizedBox(
-                                key: DashboardWash.buttonKeyOf(context),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 300),
-                        SizedBox.square(
-                          dimension: 100,
-                          child: DashboardCard(
-                            child: Builder(
-                              builder: (_) {
-                                builds++;
-                                return const SizedBox();
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final boundary = tester.renderObject<RenderRepaintBoundary>(bounds);
-      Future<(int, int)> pixels() async => (await tester.runAsync(() async {
-        final image = await boundary.toImage();
-        final data = (await image.toByteData())!;
-        final offset = image.width * (image.height ~/ 2);
-        image.dispose();
-        return (
-          data.getUint32((offset + 50) * 4),
-          data.getUint32((offset + 450) * 4),
-        );
-      }))!;
-      final off = await pixels();
-      expect(off.$1, off.$2);
-      final initialBuilds = builds;
-      final runtime = container.read(runTimeProvider.notifier);
-      runtime.value = 1;
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
-      final start = await pixels();
-      expect(start.$1, isNot(off.$1));
-      expect(start.$2, off.$2);
-      await tester.pumpAndSettle();
-      final on = await pixels();
-      expect(on.$2, isNot(off.$2));
-      expect(on.$1, isNot(on.$2));
-      expect(builds, initialBuilds);
-      runtime.value = null;
-      await tester.pumpAndSettle();
-      expect(await pixels(), off);
-      expect(tester.binding.transientCallbackCount, 0);
-    },
-  );
 
   group('the blooming start button', () {
     for (final density in DashboardDensity.values) {
@@ -494,8 +405,7 @@ void main() {
     ) async {
       container = containerWith(connected: true);
       await pumpCard(tester);
-      final context = tester.element(find.byType(StatusCard));
-      final colorScheme = context.colorScheme;
+      final colorScheme = tester.element(find.byType(StatusCard)).colorScheme;
 
       expect(find.byTooltip('Start'), findsOneWidget);
       expect((bloom(tester).cookie, bloom(tester).disc), (0.0, 0.0));

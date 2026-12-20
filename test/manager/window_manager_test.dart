@@ -13,13 +13,14 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
-import 'package:rust_api/window.dart'
+import 'package:native/window.dart'
     show WindowEvent, WindowListener, desktopWindow;
 
 import '../helpers/fake_desktop_window.dart';
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
+import '../helpers/recording_window_port.dart';
 
 class _RecordingSystemAction extends SystemAction {
   static final calls = <String>[];
@@ -35,67 +36,11 @@ class _RecordingSystemAction extends SystemAction {
   }
 }
 
-typedef _BlurRequest = ({bool enabled, Brightness brightness, Color tint});
-
-class _RecordingWindowPort implements WindowPort {
-  Rect bounds = const Rect.fromLTWH(0, 0, 1000, 800);
-  int shows = 0;
-  Completer<void>? geometryGate;
-  bool isNormal = true;
-  bool supportsPosition = true;
-  bool supportsBlur = true;
-  final blurRequests = <_BlurRequest>[];
-
-  @override
-  Future<double?> setBlur({
-    required bool enabled,
-    required Brightness brightness,
-    required Color tint,
-  }) async {
-    blurRequests.add((enabled: enabled, brightness: brightness, tint: tint));
-    return enabled && supportsBlur ? 0 : null;
-  }
-
-  @override
-  Future<WindowProps?> captureNormalGeometry(WindowProps current) async {
-    final capturedBounds = bounds;
-    final capturedGate = geometryGate;
-    final capturedIsNormal = isNormal;
-    await capturedGate?.future;
-    if (!capturedIsNormal) {
-      return null;
-    }
-    return current.copyWith(
-      width: capturedBounds.width,
-      height: capturedBounds.height,
-      left: supportsPosition ? capturedBounds.left : current.left,
-      top: supportsPosition ? capturedBounds.top : current.top,
-    );
-  }
-
-  @override
-  Future<void> close() async {}
-
-  @override
-  void forceExit() {}
-
-  @override
-  Future<void> hide() async {}
-
-  @override
-  Future<void> toggle() async {}
-
-  @override
-  Future<void> show() async {
-    shows++;
-  }
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late ProviderContainer container;
-  late _RecordingWindowPort window;
+  late RecordingWindowPort window;
   late FakeDesktopWindow fakeWindow;
   late bool isAlwaysOnTop;
   late bool isMaximized;
@@ -110,7 +55,7 @@ void main() {
     isAlwaysOnTop = false;
     isMaximized = false;
     isFullScreen = false;
-    window = _RecordingWindowPort();
+    window = RecordingWindowPort();
     windowPort = window;
     container = ProviderContainer(
       overrides: [

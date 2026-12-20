@@ -33,7 +33,7 @@ void main() {
           hotspotBackendProvider.overrideWithValue(backend),
           hotspotSupportedProvider.overrideWithValue(true),
           hotspotReadyProvider.overrideWithValue(ready),
-          safeModeProvider.overrideWithValue(safeMode),
+          isDeveloperBuildProvider.overrideWithValue(safeMode),
         ],
         child: const HostScaffold(body: HotspotSharingSection()),
       ),

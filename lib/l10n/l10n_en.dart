@@ -512,11 +512,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get systemProxy => 'System proxy';
 
   @override
-  String get safeMode => 'Safe mode';
+  String get developerNoSystemChanges => 'Does not change system settings';
 
   @override
-  String safeModeAppTitle(Object appName) {
-    return '$appName (Safe mode)';
+  String developerAppTitle(Object appName) {
+    return '$appName Developer';
   }
 
   @override
@@ -1852,9 +1852,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get none => 'None';
 
   @override
-  String get advancedConfig => 'Advanced configuration';
-
-  @override
   String get addRule => 'Add rule';
 
   @override
@@ -1868,6 +1865,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get customExit => 'Custom exit';
+
+  @override
+  String get existingExits => 'Existing exits';
 
   @override
   String get inputExitName => 'Enter the exit name';
@@ -2399,9 +2399,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get customProfile => 'Custom';
-
-  @override
-  String get customResources => 'Custom';
 
   @override
   String get unknownNetworkError => 'Unknown network error';
@@ -4530,8 +4527,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String mitmExitModules(Object modules) {
-    return 'From modules: $modules';
+  String mitmExitProfileNote(Object name) {
+    return 'This setting applies only to “$name”. Each profile has its own setting.';
   }
 
   @override
@@ -4769,6 +4766,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mitmModuleHostsUnread => 'Couldn\'t read this module\'s hosts';
+
+  @override
+  String mitmModuleReadFailed(Object error) {
+    return 'Couldn\'t read: $error';
+  }
+
+  @override
+  String get mitmModuleFileMissing => 'Module file not found';
 
   @override
   String get skipServerCertVerify => 'Skip server certificate verification';
@@ -5082,9 +5087,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Conditions on one field match any of them, on different fields all.';
 
   @override
-  String get meshNetworks => 'Mesh network';
-
-  @override
   String get enableTailscale => 'Enable Tailscale';
 
   @override
@@ -5123,6 +5125,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get tailnetStartHint =>
       'Tailscale will connect automatically when the FlClash service starts.';
+
+  @override
+  String get tailnetSuspendedDesc =>
+      'Tailscale will connect automatically when FlClash is no longer suspended.';
 
   @override
   String get tailnetRetryHint =>
@@ -5177,6 +5183,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tailnetRouting => 'Routing';
+
+  @override
+  String get tailnetInboundPorts => 'Inbound ports';
+
+  @override
+  String get tailnetInboundPortsNote =>
+      'Devices on your tailnet can reach these ports of this device through its Tailscale address.';
+
+  @override
+  String get tailnetInboundPortInvalid =>
+      'Enter ports from 1 to 65535, separated by commas.';
+
+  @override
+  String get tailnetInboundTcpReserved => 'TCP port 1 is used by Tailscale.';
 
   @override
   String get tailnetOfficial => 'Tailscale';
@@ -5392,4 +5412,32 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get profileResources => 'Profile resources';
+
+  @override
+  String get resourcesBasic => 'Basic';
+
+  @override
+  String get resourcesAdvanced => 'Advanced';
+
+  @override
+  String get coreGroup => 'Core';
+
+  @override
+  String get mitmTrustUnknown => 'Status unknown';
+
+  @override
+  String get certificate => 'Certificate';
+
+  @override
+  String get mitmNoCertificateTip =>
+      'Decrypting HTTPS needs a root certificate that FlClash generates on this device.';
+
+  @override
+  String get generate => 'Generate';
+
+  @override
+  String get mitmTrustNotGenerated => 'Not generated';
 }
