@@ -116,47 +116,54 @@ class OutboundExitRow extends StatelessWidget {
             style: style.copyWith(color: colorScheme.error),
           )
         : SkeletonText(width: 140, style: style);
+    final mobile = DashboardDensityScope.of(context) == DashboardDensity.mobile;
+    final badge = _CountryBadge(
+      flag: flag,
+      size: mobile ? _chipHeight(large) : badgeSize,
+      active: active,
+      checking: checking,
+      onRefresh: onRefresh,
+    );
+    final details = failed
+        ? SizedBox(
+            height: _chipHeight(large),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                appLocalizations.tapIconToRetry,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DashboardText.label(context),
+              ),
+            ),
+          )
+        : _IpChips(quality: quality, loading: loading, large: large);
+    final address = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: ipStyle.leading * DashboardDensityScope.scaleOf(context),
+          child: Align(alignment: AlignmentDirectional.centerStart, child: ip),
+        ),
+        const SizedBox(height: _ipChipGap),
+        if (mobile)
+          Row(
+            spacing: 8,
+            children: [
+              badge,
+              Flexible(child: details),
+            ],
+          )
+        else
+          details,
+      ],
+    );
+    if (mobile) return address;
     return Row(
       spacing: 12,
       children: [
-        _CountryBadge(
-          flag: flag,
-          size: badgeSize,
-          active: active,
-          checking: checking,
-          onRefresh: onRefresh,
-        ),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height:
-                    ipStyle.leading * DashboardDensityScope.scaleOf(context),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: ip,
-                ),
-              ),
-              const SizedBox(height: _ipChipGap),
-              if (failed)
-                SizedBox(
-                  height: _chipHeight(large),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      appLocalizations.tapIconToRetry,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DashboardText.label(context),
-                    ),
-                  ),
-                )
-              else
-                _IpChips(quality: quality, loading: loading, large: large),
-            ],
-          ),
-        ),
+        badge,
+        Expanded(child: address),
       ],
     );
   }
@@ -173,7 +180,21 @@ class _IpText extends ConsumerWidget {
     final hideIp = ref.watch(
       appSettingProvider.select((state) => state.hideIp),
     );
-    return DashboardFitText(hideIp ? IpQualityText.mask : ip, style: style);
+    final text = hideIp ? IpQualityText.mask : ip;
+    if (!text.contains(':') &&
+        DashboardDensityScope.of(context) == DashboardDensity.mobile) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          text,
+          maxLines: 1,
+          textDirection: TextDirection.ltr,
+          style: style,
+        ),
+      );
+    }
+    return DashboardFitText(text, style: style);
   }
 }
 
