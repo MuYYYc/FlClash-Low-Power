@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -101,5 +102,5 @@ jobs:
     needs: apk
     uses: ./.github/workflows/sign-android.yaml
     secrets:
-      KEYSTORE: ${{ secrets.FLCLASH_ANDROID_KEYSTORE }}
-      STORE_PASSWORD: ${{ secrets.FLCLASH_ANDROID_STORE_PASSWORD }}
+      FLCLASH_ANDROID_KEYSTORE: ${{ secrets.FLCLASH_ANDROID_KEYSTORE }}
+      FLCLASH_ANDROID_STORE_PASSWORD: ${{ secrets.FLCLASH_ANDROID_STORE_PASSWORD }}

@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -210,8 +211,8 @@ jobs:
     with:
       paired: true
     secrets:
-      KEYSTORE: ${{ secrets.FLCLASH_ANDROID_KEYSTORE }}
-      STORE_PASSWORD: ${{ secrets.FLCLASH_ANDROID_STORE_PASSWORD }}
+      FLCLASH_ANDROID_KEYSTORE: ${{ secrets.FLCLASH_ANDROID_KEYSTORE }}
+      FLCLASH_ANDROID_STORE_PASSWORD: ${{ secrets.FLCLASH_ANDROID_STORE_PASSWORD }}
 
   publish:
     needs: [desktop, sign]
