@@ -67,8 +67,12 @@ final class CoreLiveStatus extends LiveStatus {
         glyph: _pillSpinner,
       ),
       CoreStatus.connected => (
-        fill: colorScheme.successFill,
-        content: colorScheme.onSuccessFill,
+        fill: serviceRunning
+            ? colorScheme.successFill
+            : colorScheme.surfaceContainerHighest,
+        content: serviceRunning
+            ? colorScheme.onSuccessFill
+            : colorScheme.onSurfaceVariant,
         label: appLocalizations.liveStatus,
         glyph: const GlyphIcon(AppGlyphs.check, fill: 1),
       ),

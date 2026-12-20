@@ -16,6 +16,7 @@ import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/current_outbound.dart';
 import 'package:fl_clash/views/dashboard/widgets/current_outbound_toggle.dart';
+import 'package:fl_clash/views/dashboard/widgets/dashboard_wash.dart';
 import 'package:fl_clash/views/dashboard/widgets/run_status.dart';
 import 'package:fl_clash/views/dashboard/widgets/status_backdrop.dart';
 import 'package:fl_clash/views/dashboard/widgets/status_card.dart';
@@ -71,7 +72,9 @@ Widget _card(DashboardDensity density) {
     child: DashboardDensityScope(
       density: density,
       scale: 1,
-      child: const RepaintBoundary(key: _cardBounds, child: StatusCard()),
+      child: const DashboardWash(
+        child: RepaintBoundary(key: _cardBounds, child: StatusCard()),
+      ),
     ),
   );
   // A phone's card is as tall as what it holds.
@@ -365,6 +368,93 @@ void main() {
     });
   });
 
+  testWidgets(
+    'the dashboard tints once in the theme color and restores its resting fill',
+    (tester) async {
+      container = containerWith(connected: true);
+      globalState.container = container;
+      var builds = 0;
+      final bounds = find.byKey(_cardBounds);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: TestApp(
+            locale: const Locale('en'),
+            child: HostScaffold(
+              body: DashboardDensityScope(
+                density: DashboardDensity.standard,
+                scale: 1,
+                child: DashboardWash(
+                  child: RepaintBoundary(
+                    key: _cardBounds,
+                    child: Row(
+                      children: [
+                        SizedBox.square(
+                          dimension: 100,
+                          child: DashboardCard(
+                            status: true,
+                            child: Builder(
+                              builder: (context) => SizedBox(
+                                key: DashboardWash.buttonKeyOf(context),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 300),
+                        SizedBox.square(
+                          dimension: 100,
+                          child: DashboardCard(
+                            child: Builder(
+                              builder: (_) {
+                                builds++;
+                                return const SizedBox();
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final boundary = tester.renderObject<RenderRepaintBoundary>(bounds);
+      Future<(int, int)> pixels() async => (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = (await image.toByteData())!;
+        final offset = image.width * (image.height ~/ 2);
+        image.dispose();
+        return (
+          data.getUint32((offset + 50) * 4),
+          data.getUint32((offset + 450) * 4),
+        );
+      }))!;
+      final off = await pixels();
+      expect(off.$1, off.$2);
+      final initialBuilds = builds;
+      final runtime = container.read(runTimeProvider.notifier);
+      runtime.value = 1;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final start = await pixels();
+      expect(start.$1, isNot(off.$1));
+      expect(start.$2, off.$2);
+      await tester.pumpAndSettle();
+      final on = await pixels();
+      expect(on.$2, isNot(off.$2));
+      expect(on.$1, isNot(on.$2));
+      expect(builds, initialBuilds);
+      runtime.value = null;
+      await tester.pumpAndSettle();
+      expect(await pixels(), off);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
   group('the blooming start button', () {
     for (final density in DashboardDensity.values) {
       testWidgets('rests in a light just past itself on the ${density.name} '
@@ -409,8 +499,8 @@ void main() {
 
       expect(find.byTooltip('Start'), findsOneWidget);
       expect((bloom(tester).cookie, bloom(tester).disc), (0.0, 0.0));
-      expect(bloom(tester).color, colorScheme.primary);
-      expect(glyphColor(tester, AppGlyphs.power), colorScheme.onPrimary);
+      expect(bloom(tester).color, colorScheme.onSurfaceVariant);
+      expect(glyphColor(tester, AppGlyphs.power), colorScheme.surface);
 
       await tester.tap(startButton());
       expect(action.requests, [true]);
@@ -421,6 +511,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('Stop'), findsOneWidget);
       expect((bloom(tester).cookie, bloom(tester).disc), (1.0, 1.0));
+      expect(bloom(tester).color, colorScheme.primary);
       expect(glyphColor(tester, AppGlyphs.power), colorScheme.primary);
 
       await tester.tap(startButton());

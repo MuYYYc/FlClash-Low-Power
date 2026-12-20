@@ -40,6 +40,7 @@ class SuAccessGlow extends StatelessWidget {
           painter: glow,
           foregroundPainter: glow.rim,
           child: DashboardCard(
+            status: true,
             padding: EdgeInsets.zero,
             semanticLabel: granted
                 ? '${appLocalizations.status} ${appLocalizations.root}'

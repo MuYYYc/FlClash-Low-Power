@@ -52,7 +52,7 @@ class CookieBackdrop extends StatelessWidget {
                   color: Color.lerp(
                     colors.tone,
                     Color.alphaBlend(
-                      colorScheme.primary.withValues(alpha: 0.1),
+                      colorScheme.primary.withValues(alpha: 0.2),
                       colors.card,
                     ),
                     progress.clamp(0, 1),
@@ -135,6 +135,7 @@ class _GlowBackdropState extends State<GlowBackdrop>
         painter: _GlowPainter(
           time: _controller,
           color: colorScheme.primary,
+          idle: colorScheme.outline,
           strength: colorScheme.brightness == Brightness.dark ? 1.4 : 1,
           centerFromEnd: widget.centerFromEnd,
           rest:
@@ -150,6 +151,7 @@ class _GlowPainter extends CustomPainter {
   _GlowPainter({
     required this.time,
     required this.color,
+    required this.idle,
     required this.strength,
     required this.centerFromEnd,
     required this.rest,
@@ -167,6 +169,7 @@ class _GlowPainter extends CustomPainter {
 
   final Animation<double> time;
   final Color color;
+  final Color idle;
   final double strength;
   final double centerFromEnd;
   final double rest;
@@ -180,15 +183,16 @@ class _GlowPainter extends CustomPainter {
       1,
     );
     final open = _glowCurve.transform(time.value);
+    final glow = Color.lerp(idle, color, tint)!;
     final rtl = textDirection == TextDirection.rtl;
     final paint = Paint()
       ..shader = RadialGradient(
         radius: 0.5,
         colors: [
-          color.withValues(
+          glow.withValues(
             alpha: strength * lerpDouble(_restCenter, _openCenter, tint)!,
           ),
-          color.withValues(
+          glow.withValues(
             alpha: strength * lerpDouble(_restEdge, _openEdge, tint)!,
           ),
         ],
@@ -211,6 +215,7 @@ class _GlowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GlowPainter oldDelegate) =>
       oldDelegate.color != color ||
+      oldDelegate.idle != idle ||
       oldDelegate.strength != strength ||
       oldDelegate.centerFromEnd != centerFromEnd ||
       oldDelegate.rest != rest ||

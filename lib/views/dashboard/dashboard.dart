@@ -18,6 +18,7 @@ import 'slot_sheet.dart';
 import 'status_settings.dart';
 import 'style.dart';
 import 'widget_registry.dart';
+import 'widgets/dashboard_wash.dart';
 import 'widgets/widgets.dart';
 
 const _maxColumnWidth = 440.0;
@@ -110,38 +111,40 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
           ),
       ],
       // The providers learn a resize a frame late, too late for the cards.
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final room = constraints.biggest / scale;
-          final shown = _Layout.of(room);
-          return DashboardDensityScope(
-            density: DashboardDensity.of(room),
-            scale: scale,
-            child: switch (shown) {
-              _Layout.phone => _MobileDashboard(
-                controller: _controller,
-                platform: platform,
-                gap: gap,
-                editing: _editing == shown,
-                cardKeyOf: _cardKeyOf,
-                onDone: () => _edit(null),
-              ),
-              _Layout.flow => _FlowDashboard(
-                platform: platform,
-                gap: gap,
-                editing: _editing == shown,
-                cardKeyOf: _cardKeyOf,
-                onDone: () => _edit(null),
-              ),
-              _Layout.grid => _DesktopDashboard(
-                platform: platform,
-                gap: gap,
-                editing: _editing == shown,
-                onDone: () => _edit(null),
-              ),
-            },
-          );
-        },
+      body: DashboardWash(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final room = constraints.biggest / scale;
+            final shown = _Layout.of(room);
+            return DashboardDensityScope(
+              density: DashboardDensity.of(room),
+              scale: scale,
+              child: switch (shown) {
+                _Layout.phone => _MobileDashboard(
+                  controller: _controller,
+                  platform: platform,
+                  gap: gap,
+                  editing: _editing == shown,
+                  cardKeyOf: _cardKeyOf,
+                  onDone: () => _edit(null),
+                ),
+                _Layout.flow => _FlowDashboard(
+                  platform: platform,
+                  gap: gap,
+                  editing: _editing == shown,
+                  cardKeyOf: _cardKeyOf,
+                  onDone: () => _edit(null),
+                ),
+                _Layout.grid => _DesktopDashboard(
+                  platform: platform,
+                  gap: gap,
+                  editing: _editing == shown,
+                  onDone: () => _edit(null),
+                ),
+              },
+            );
+          },
+        ),
       ),
     );
   }

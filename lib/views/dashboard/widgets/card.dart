@@ -12,6 +12,8 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/shapes/shapes.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'dashboard_wash.dart';
+
 EdgeInsets dashboardCardPadding(DashboardDensity density) => switch (density) {
   DashboardDensity.standard => LargeCardInsets.wide,
   DashboardDensity.compact => const EdgeInsets.symmetric(
@@ -33,6 +35,7 @@ class DashboardCard extends StatelessWidget {
     this.semanticLabel,
     this.clipBehavior = Clip.none,
     this.side = BorderSide.none,
+    this.status = false,
     required this.child,
   });
 
@@ -42,6 +45,7 @@ class DashboardCard extends StatelessWidget {
 
   /// Drawn over the content, which may bleed to the card's edge.
   final BorderSide side;
+  final bool status;
 
   /// Off by default so a control swelling under an [ElasticPress] can paint
   /// past the card's edge; only a card whose own content bleeds clips.
@@ -60,9 +64,18 @@ class DashboardCard extends StatelessWidget {
     );
     final onTap = this.onTap;
     final color = DashboardColors.of(context).card;
+    final wash = DashboardWash.painterOf(
+      context,
+      shape: shape,
+      base: color,
+      status: status,
+    );
     final card = Container(
       clipBehavior: clipBehavior,
-      decoration: ShapeDecoration(color: color, shape: shape),
+      decoration: ShapeDecoration(
+        color: wash == null ? color : null,
+        shape: shape,
+      ),
       foregroundDecoration: side == BorderSide.none
           ? null
           : ShapeDecoration(shape: shape.copyWith(side: side)),
@@ -83,7 +96,11 @@ class DashboardCard extends StatelessWidget {
         opaque: color.a == 1,
         textDirection: Directionality.of(context),
       ),
-      child: card,
+      child: wash == null
+          ? card
+          : RepaintBoundary(
+              child: CustomPaint(painter: wash, child: card),
+            ),
     );
     if (onTap != null) {
       return shadowed;

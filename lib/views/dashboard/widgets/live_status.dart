@@ -137,7 +137,10 @@ List<LiveStatus> watchLiveStatuses(WidgetRef ref) {
       ),
     for (final source in liveStatusSources) ...source.watch(ref),
     if (separateCore && core == CoreStatus.connected)
-      const CoreLiveStatus(CoreStatus.connected),
+      CoreLiveStatus(
+        CoreStatus.connected,
+        serviceRunning: ref.watch(isStartProvider),
+      ),
   ];
 }
 

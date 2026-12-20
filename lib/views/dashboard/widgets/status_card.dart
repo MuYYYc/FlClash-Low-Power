@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'card.dart';
 import 'current_outbound.dart';
 import 'current_outbound_toggle.dart';
+import 'dashboard_wash.dart';
 import 'run_status.dart';
 import 'status_backdrop.dart';
 import 'status_metrics.dart';
@@ -115,6 +116,7 @@ class StatusCard extends ConsumerWidget {
             Padding(
               padding: EdgeInsetsDirectional.only(end: button.end),
               child: SizedBox(
+                key: preview ? null : DashboardWash.buttonKeyOf(context),
                 width: button.slot,
                 child: Center(
                   child: switch (style) {
@@ -138,6 +140,7 @@ class StatusCard extends ConsumerWidget {
     );
     if (!suAccessGlowShown) {
       return DashboardCard(
+        status: true,
         padding: EdgeInsets.zero,
         semanticLabel: context.appLocalizations.status,
         child: content,

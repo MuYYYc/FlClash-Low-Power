@@ -110,7 +110,6 @@ class _OutboundStartToggleState extends State<OutboundStartToggle>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: outboundMorphDuration,
     value: widget.running ? 1 : 0,
   );
   late final CurvedAnimation _progress = CurvedAnimation(
@@ -118,6 +117,12 @@ class _OutboundStartToggleState extends State<OutboundStartToggle>
     curve: Curves.easeOutBack,
     reverseCurve: Curves.easeInCubic,
   );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _controller.duration = context.motionDuration(outboundMorphDuration);
+  }
 
   @override
   void didUpdateWidget(OutboundStartToggle oldWidget) {
@@ -138,8 +143,12 @@ class _OutboundStartToggleState extends State<OutboundStartToggle>
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final size = widget.size;
-    final fill = colorScheme.primary;
-    final ink = colorScheme.onPrimary;
+    final fill = widget.suspended
+        ? colorScheme.warningFill
+        : colorScheme.primary;
+    final ink = widget.suspended
+        ? colorScheme.onWarningFill
+        : colorScheme.onPrimary;
     final glyph = SizedBox.square(
       dimension: size,
       child: Center(
@@ -152,12 +161,16 @@ class _OutboundStartToggleState extends State<OutboundStartToggle>
               )
             : TweenAnimationBuilder<double>(
                 tween: Tween(end: widget.running ? 1 : 0),
-                duration: outboundMorphDuration,
+                duration: context.motionDuration(outboundMorphDuration),
                 curve: Curves.easeOutBack,
                 builder: (_, progress, _) => GlyphIcon(
                   AppGlyphs.playPause(progress),
                   size: size * 0.34,
-                  color: ink,
+                  color: Color.lerp(
+                    colorScheme.surface,
+                    ink,
+                    progress.clamp(0, 1),
+                  ),
                   fill: 1,
                 ),
               ),
@@ -168,15 +181,22 @@ class _OutboundStartToggleState extends State<OutboundStartToggle>
       suspended: widget.suspended,
       builder: (overlay, ring) => AnimatedBuilder(
         animation: _progress,
-        builder: (_, child) => CustomPaint(
-          painter: _MorphPainter(
-            progress: _progress.value,
-            color: Color.alphaBlend(ink.withValues(alpha: overlay), fill),
-            shadow: colorScheme.primary.withValues(alpha: 0.3),
-            ring: ring,
-          ),
-          child: child,
-        ),
+        builder: (_, child) {
+          final accent = Color.lerp(
+            colorScheme.onSurfaceVariant,
+            fill,
+            _controller.value,
+          )!;
+          return CustomPaint(
+            painter: _MorphPainter(
+              progress: _progress.value,
+              color: Color.alphaBlend(ink.withValues(alpha: overlay), accent),
+              shadow: accent.withValues(alpha: 0.3),
+              ring: ring,
+            ),
+            child: child,
+          );
+        },
         child: glyph,
       ),
     );
@@ -315,8 +335,12 @@ class _BloomStartToggleState extends State<BloomStartToggle>
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final card = DashboardColors.of(context).card;
-    final primary = colorScheme.primary;
-    final ink = colorScheme.onPrimary;
+    final primary = widget.suspended
+        ? colorScheme.warningFill
+        : colorScheme.primary;
+    final ink = widget.suspended
+        ? colorScheme.onWarningFill
+        : colorScheme.onPrimary;
     final size = widget.size;
     final glyph = widget.suspended ? AppGlyphs.wifiOff : AppGlyphs.power;
     return _StartPress(
@@ -327,11 +351,16 @@ class _BloomStartToggleState extends State<BloomStartToggle>
         builder: (_, _) {
           final time = _controller.value;
           final disc = _layerAt(time, _discDelay);
+          final accent = Color.lerp(
+            colorScheme.onSurfaceVariant,
+            primary,
+            time,
+          )!;
           return CustomPaint(
             painter: _BloomPainter(
               cookie: _layerAt(time),
               disc: disc,
-              color: Color.alphaBlend(ink.withValues(alpha: overlay), primary),
+              color: Color.alphaBlend(ink.withValues(alpha: overlay), accent),
               discColor: card,
               ring: ring,
             ),
@@ -342,7 +371,7 @@ class _BloomStartToggleState extends State<BloomStartToggle>
                   glyph,
                   size: size * _glyphShare,
                   color: Color.lerp(
-                    ink,
+                    Color.lerp(colorScheme.surface, ink, time),
                     primary,
                     clampDouble(disc / _glyphOnDisc, 0, 1),
                   ),
