@@ -59,7 +59,7 @@ class Application extends ConsumerStatefulWidget {
 }
 
 class ApplicationState extends ConsumerState<Application> {
-  Timer? _autoUpdateProfilesTaskTimer;
+  VoidCallback? _stopUpdates;
   bool _preHasVpn = false;
   // Windows can only watch SIGINT and SIGHUP.
   final _terminateSignals = system.isDesktop && !system.isWindows
@@ -76,7 +76,17 @@ class ApplicationState extends ConsumerState<Application> {
       } else {
         exit(0);
       }
-      _autoUpdateProfilesTask();
+      if (!mounted) return;
+      final updates = ref.read(resourcesActionProvider.notifier);
+      _stopUpdates = updates.stopSchedule;
+      ref.listenManual(profilesProvider, (_, _) => updates.schedule());
+      ref.listenManual(
+        patchClashConfigProvider.select(
+          (s) => (s.geoAutoUpdate, s.mitm.enable),
+        ),
+        (_, _) => updates.schedule(),
+      );
+      updates.startSchedule(deferOverdue: bootstrap.isDegraded);
       _initLink();
       if (!safeModeBuild) {
         unawaited(app?.initShortcuts());
@@ -114,16 +124,6 @@ class ApplicationState extends ConsumerState<Application> {
       unawaited(
         ref.read(profilesActionProvider.notifier).addProfileFromLink(url),
       );
-    });
-  }
-
-  void _autoUpdateProfilesTask() {
-    _autoUpdateProfilesTaskTimer = Timer(const Duration(minutes: 20), () async {
-      await ref.read(resourcesActionProvider.notifier).autoUpdate();
-      if (!mounted) {
-        return;
-      }
-      _autoUpdateProfilesTask();
     });
   }
 
@@ -215,7 +215,7 @@ class ApplicationState extends ConsumerState<Application> {
   @override
   void dispose() {
     linkManager.destroy();
-    _autoUpdateProfilesTaskTimer?.cancel();
+    _stopUpdates?.call();
     super.dispose();
   }
 }

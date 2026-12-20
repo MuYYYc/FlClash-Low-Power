@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/database/database.dart' as db;
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -111,6 +112,12 @@ void main() {
       }
       if (!bodies.containsKey(key)) {
         request.response.statusCode = HttpStatus.notFound;
+      }
+      if (key == 'u') {
+        request.response.headers.set(
+          'subscription-userinfo',
+          'download=8; total=32',
+        );
       }
       request.response.write(bodies[key]);
       await request.response.close();
@@ -423,6 +430,76 @@ void main() {
     });
 
     Profile? saved() => container.read(profilesProvider).getProfile(remote.id);
+
+    test(
+      'identical bytes only advance the check and quota, not the file or Core',
+      () async {
+        container.listen(currentProfileIdProvider, (_, _) {});
+        container.read(currentProfileIdProvider.notifier).value = remote.id;
+        bodies['u'] = 'old';
+        await file.setLastModified(old);
+        await batch();
+        await batch();
+        expect(requests, ['u']);
+        expect(saved()!.lastUpdateDate, old);
+        expect((await file.lastModified()).toUtc(), old);
+        final info = saved()!.subscriptionInfo!;
+        expect(info.usage, 0.25);
+        expect(info.checkedAt, isNotNull);
+        final restored = Profile.fromJson(jsonDecode(jsonEncode(saved()!)));
+        expect(
+          restored.nextRefresh,
+          info.checkedAt!.add(remote.autoUpdateDuration),
+        );
+        expect(setup.applies, 0);
+        verifyNever(() => mocks.api.readConfig(any()));
+
+        await action.updateProfile(saved()!);
+        verify(() => mocks.api.readConfig(any())).called(1);
+        expect(setup.applies, 1);
+        expect(saved()!.subscriptionInfo!.checkedAt, isNull);
+      },
+    );
+
+    test(
+      'a same-length change still validates and replaces the file',
+      () async {
+        bodies['u'] = 'new';
+        await batch();
+        verify(() => mocks.api.readConfig(any())).called(1);
+        expect(await file.readAsString(), 'new');
+        expect(saved()!.lastUpdateDate!.isAfter(old), isTrue);
+      },
+    );
+
+    test(
+      'a referenced subscription only forces a reload after content changes',
+      () async {
+        final custom = Profile.custom();
+        container.listen(currentProfileIdProvider, (_, _) {});
+        await store.profiles.put(custom.toCompanion());
+        profiles.put(custom);
+        container.read(currentProfileIdProvider.notifier).value = custom.id;
+        await store.proxyGroups.put(
+          ProxyGroup(
+            id: 1,
+            name: 'Auto',
+            type: GroupType.URLTest,
+            use: [remote.realLabel],
+            order: 'a',
+          ).toCompanion(custom.id),
+        );
+        bodies['u'] = 'old';
+        await batch();
+        await pumpEventQueue();
+        expect(setup.applies, 0);
+        profiles.put(remote);
+        bodies['u'] = 'new';
+        await batch();
+        await pumpEventQueue();
+        expect(setup.applies, 1);
+      },
+    );
 
     test('a pending download validates with the current Core', () async {
       final previous = mocks;

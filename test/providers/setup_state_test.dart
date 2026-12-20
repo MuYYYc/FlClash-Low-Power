@@ -55,6 +55,42 @@ void main() {
     expect(state.profileProviders, {'Sub': subscription.id});
   });
 
+  testWidgets('subscription metadata reuses both normal and custom setups', (
+    tester,
+  ) async {
+    final profile = Profile.normal(
+      label: 'Sub',
+      url: 'https://example.com/sub',
+    );
+    final custom = Profile.custom();
+    final profiles = TestProfiles([profile, custom]);
+    final container = ProviderContainer(
+      overrides: [profilesProvider.overrideWith(() => profiles)],
+    );
+    addTearDown(container.dispose);
+    final normalSetup = setupStateProvider(profile.id);
+    final customSetup = setupStateProvider(custom.id);
+    container.listen(normalSetup, (_, _) {});
+    container.listen(customSetup, (_, _) {});
+    final normal = await container.read(normalSetup.future);
+    final other = await container.read(customSetup.future);
+    profiles.put(
+      profile.copyWith(
+        subscriptionInfo: SubscriptionInfo(
+          download: 1,
+          checkedAt: DateTime.utc(2026),
+        ),
+      ),
+    );
+    expect(await container.read(normalSetup.future), same(normal));
+    expect(await container.read(customSetup.future), same(other));
+    profiles.put(profile.copyWith(trustInbounds: true, label: 'Next'));
+    expect((await container.read(normalSetup.future)).trustInbounds, isTrue);
+    expect((await container.read(customSetup.future)).profileProviders, {
+      'Next': profile.id,
+    });
+  });
+
   testWidgets('a setup follows the trust of its subscription', (tester) async {
     const profile = Profile(
       id: 1,

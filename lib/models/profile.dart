@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
@@ -21,6 +22,7 @@ abstract class SubscriptionInfo with _$SubscriptionInfo {
     @Default(0) int download,
     @Default(0) int total,
     @Default(0) int expire,
+    @JsonKey(includeIfNull: false) DateTime? checkedAt,
   }) = _SubscriptionInfo;
 
   factory SubscriptionInfo.fromJson(Map<String, Object?> json) =>
@@ -137,6 +139,18 @@ extension ProfilesExt on List<Profile> {
 }
 
 extension ProfileExtension on Profile {
+  DateTime? get nextRefresh {
+    if (type != ProfileType.url || !autoUpdate) return null;
+    final checked = subscriptionInfo?.checkedAt;
+    final updated = lastUpdateDate;
+    final last =
+        checked != null && (updated == null || checked.isAfter(updated))
+        ? checked
+        : updated;
+    return last?.add(autoUpdateDuration) ??
+        DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
   String get realLabel => label.takeFirstValid([defaultLabel]);
 
   String get defaultLabel => url.webUri?.host ?? id.toString();
@@ -160,33 +174,70 @@ extension ProfileExtension on Profile {
 
   /// Downloads a subscription that is being created.
   Future<Profile> update({required ValidateConfig validate}) async =>
-      (await _update(validate, null))!;
+      (await _update(validate, null, automatic: false))!.profile;
 
   /// Downloads a subscription that already has a row. Null, with the file
   /// left alone, when [accept] turns the download down.
-  Future<Profile?> refresh({
+  Future<({Profile profile, bool changed})?> refresh({
     required ValidateConfig validate,
     required bool Function() accept,
-  }) => _update(validate, accept);
+    required bool automatic,
+  }) => _update(validate, accept, automatic: automatic);
 
-  Future<Profile?> _update(
+  Future<({Profile profile, bool changed})?> _update(
     ValidateConfig validate,
-    bool Function()? accept,
-  ) async {
+    bool Function()? accept, {
+    required bool automatic,
+  }) async {
     final response = await request.getFileResponseForUrl(url);
+    if (accept?.call() == false) return null;
     final disposition = response.headers.firstValue('content-disposition');
     final userinfo = response.headers.firstValue('subscription-userinfo');
-    return copyWith(
+    final info = SubscriptionInfo.formHString(userinfo);
+    final next = copyWith(
       label: label.takeFirstValid([
         getFileNameForDisposition(disposition),
         defaultLabel,
       ]),
-      subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-    )._saveFile(
-      decompressUnlabeled(response.data ?? Uint8List(0)),
+      subscriptionInfo: info,
+    );
+    final bytes = decompressUnlabeled(response.data ?? Uint8List(0));
+    if (automatic &&
+        lastUpdateDate != null &&
+        ageSecretKey.isEmpty &&
+        bytes.isNotEmpty &&
+        await _matchesFile(bytes)) {
+      if (accept?.call() == false) return null;
+      return (
+        profile: next.copyWith(
+          subscriptionInfo: info.copyWith(checkedAt: clock.now()),
+        ),
+        changed: false,
+      );
+    }
+    final saved = await next._saveFile(
+      bytes,
       validate: validate,
       accept: accept,
     );
+    return saved == null ? null : (profile: saved, changed: true);
+  }
+
+  Future<bool> _matchesFile(Uint8List bytes) async {
+    try {
+      final saved = await file;
+      if (await saved.length() != bytes.length) return false;
+      var offset = 0;
+      await for (final chunk in saved.openRead()) {
+        if (offset + chunk.length > bytes.length) return false;
+        for (var i = 0; i < chunk.length; i++) {
+          if (chunk[i] != bytes[offset++]) return false;
+        }
+      }
+      return offset == bytes.length;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// [onWrite] runs once [bytes] are valid, as the last thing before they
@@ -225,6 +276,6 @@ extension ProfileExtension on Profile {
     } finally {
       await tempFile.safeDelete();
     }
-    return copyWith(lastUpdateDate: DateTime.now());
+    return copyWith(lastUpdateDate: clock.now());
   }
 }

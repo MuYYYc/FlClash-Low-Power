@@ -146,12 +146,16 @@ ProfileOverrides profileOverrides(Ref ref, int? profileId) {
 
 @riverpod
 Future<SetupState> setupState(Ref ref, int? profileId) async {
-  final profile = ref.watch(profileProvider(profileId));
+  final profile = ref.watch(
+    profileProvider(profileId).select(
+      (p) =>
+          p?.subscriptionInfo == null ? p : p!.copyWith(subscriptionInfo: null),
+    ),
+  );
   final scriptId = profile?.scriptId;
   final profileLastUpdateDate = profile?.lastUpdateDate?.millisecondsSinceEpoch;
   final profileType = profile?.type ?? ProfileType.file;
   final overrides = ref.watch(profileOverridesProvider(profileId));
-  final allProfileProviders = ref.watch(profileProvidersProvider);
   final mitmOn = ref.watch(
     patchClashConfigProvider.select((state) => state.mitm.enable),
   );
@@ -169,11 +173,13 @@ Future<SetupState> setupState(Ref ref, int? profileId) async {
   Script? script;
   if (profileId != null) {
     if (profileType == ProfileType.custom) {
+      profileProviders = ref
+          .watch(profileProvidersProvider.select(SelectValue.new))
+          .value;
       final custom = await database.readApart(_customSetupReader(profileId));
       rules = custom.rules;
       proxyGroups = custom.proxyGroups;
       clashProviders = custom.clashProviders;
-      profileProviders = allProfileProviders;
       appProxies = custom.appProxies;
       proxyDialers = custom.proxyDialers;
     } else {

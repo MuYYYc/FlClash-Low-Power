@@ -32,6 +32,7 @@ class Bootstrap {
   }
 
   BootDecision _bootDecision = const BootDecision();
+  bool get isDegraded => _bootDecision.isDegraded;
   Object? _resetMixedPort;
 
   Future<ProviderContainer> init(int version) async {

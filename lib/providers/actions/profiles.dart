@@ -170,41 +170,70 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
-  /// Null, nothing written, once [profile] is gone or reads from another URL.
-  Future<Profile?> _refresh(Profile profile, {bool ifMissing = false}) async {
+  /// Returns only changes that need to reach the running configuration.
+  Future<Profile?> _refresh(
+    Profile profile, {
+    bool ifMissing = false,
+    bool automatic = false,
+  }) async {
     final keys = ref.read(updatingKeysProvider.notifier);
+    if (automatic &&
+        ref.read(updatingKeysProvider).contains(profile.updatingKey)) {
+      return null;
+    }
     final operation = keys.start(profile.updatingKey);
-    bool isCurrent() =>
-        ref.read(profilesProvider).getProfile(profile.id)?.url == profile.url &&
-        keys.isActive(profile.updatingKey, operation);
+    bool isCurrent() {
+      final current = ref.read(profilesProvider).getProfile(profile.id);
+      return current?.url == profile.url &&
+          current?.ageSecretKey == profile.ageSecretKey &&
+          keys.isActive(profile.updatingKey, operation);
+    }
+
     try {
       if (ifMissing && await (await profile.file).exists()) return null;
       if (!isCurrent()) return null;
-      final updated = await profile.refresh(
+      final result = await profile.refresh(
         validate: _validateProfile,
         accept: isCurrent,
+        automatic: automatic,
       );
       final latest = ref.read(profilesProvider).getProfile(profile.id);
       if (latest == null) {
         await clearEffect(profile.id);
         return null;
       }
-      if (updated == null) return null;
+      if (result == null || !isCurrent()) return null;
+      final updated = result.profile;
       final saved = latest.copyWith(
         label: latest.label.takeFirstValid([updated.label]),
         subscriptionInfo: updated.subscriptionInfo,
-        lastUpdateDate: updated.lastUpdateDate,
+        lastUpdateDate: result.changed
+            ? updated.lastUpdateDate
+            : latest.lastUpdateDate,
       );
       ref.read(profilesProvider.notifier).put(saved);
-      return saved;
+      final runsScript =
+          saved.scriptId != null &&
+          saved.id == ref.read(currentProfileIdProvider);
+      return result.changed || saved.realLabel != latest.realLabel || runsScript
+          ? saved
+          : null;
     } finally {
       keys.stop(profile.updatingKey, operation);
     }
   }
 
   /// [ifMissing] leaves a profile alone that has its config by now.
-  Future<void> updateProfile(Profile profile, {bool ifMissing = false}) async {
-    final newProfile = await _refresh(profile, ifMissing: ifMissing);
+  Future<void> updateProfile(
+    Profile profile, {
+    bool ifMissing = false,
+    bool automatic = false,
+  }) async {
+    final newProfile = await _refresh(
+      profile,
+      ifMissing: ifMissing,
+      automatic: automatic,
+    );
     if (newProfile == null) return;
     if (profile.id == ref.read(currentProfileIdProvider)) {
       ref
