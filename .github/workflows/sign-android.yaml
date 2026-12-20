@@ -1,0 +1,71 @@
+name: Sign Android packages
+
+on:
+  workflow_call:
+    inputs:
+      paired:
+        type: boolean
+        default: false
+    secrets:
+      KEYSTORE:
+        required: true
+      STORE_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-signing-input
+          path: staging
+
+      - name: Sign and verify the pinned Android identity
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          PAIRED: ${{ inputs.paired }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          files=(staging/**/*.apk.input)
+          expected=1
+          if [[ "$PAIRED" == true ]]; then expected=2; fi
+          test "${#files[@]}" -eq "$expected"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          umask 077
+          key="$RUNNER_TEMP/android-release.p12"
+          trap 'rm -f "$key"' EXIT
+          : "${STORE_PASSWORD:?}"
+          printf '%s' "${KEYSTORE:?}" | base64 --decode > "$key"
+          unset KEYSTORE
+          mkdir signed
+          for input in "${files[@]}"; do
+            name=$(basename "$input" .input)
+            [[ "$name" =~ ^FlClash-[0-9]+\.[0-9]+\.[0-9]+-android-arm64\.apk$ ]]
+            out="signed/$name"
+            test ! -e "$out"
+            "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias android-release \
+              --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD \
+              --v4-signing-enabled false --out "$out" "$input"
+            cert=$("$signer" verify --print-certs "$out" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
+            test "$cert" = b0af74d98112acf92a8f7147b5eee2b2deb8f14e9b0e398491974e2721eed631
+            "$(dirname "$signer")/aapt" dump badging "$out" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='com.follow.clash.dev' " "$RUNNER_TEMP/badging"
+            echo "Signing certificate SHA-256: $cert" | tee -a "$GITHUB_STEP_SUMMARY"
+            sha256sum "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.paired && 'paired-android' || 'FlClash-android-arm64' }}
+          path: signed/*.apk
+          if-no-files-found: error
+          compression-level: 0

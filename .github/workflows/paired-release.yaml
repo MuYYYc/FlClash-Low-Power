@@ -153,17 +153,19 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - name: Build with a single runner-local temporary signing key
+      - name: Build both APKs for signing
         shell: bash
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          export BUILD_NUMBER
+          BUILD_NUMBER=$(date -u +%Y%m%d%H)
           for tree in legacy current; do
             pushd "$tree"
             test ! -e android/app/keystore.jks
             version=$(yq -e '.version | split("+")[0]' pubspec.yaml)
-            yq -i '.version = (.version | split("+")[0]) + "+2026121801"' pubspec.yaml
+            yq -i '.version = (.version | split("+")[0]) + "+" + strenv(BUILD_NUMBER)' pubspec.yaml
             bundle=concord/assets/ca-certificates.crt
             library=libcore_jni.so
             if [[ "$tree" == legacy ]]; then
@@ -176,33 +178,43 @@ jobs:
             dart tool/package.dart android --arch arm64 --env stable --tag "v$version" --verbose
             apk=(dist/*.apk)
             test "${#apk[@]}" -eq 1
-            "$signer" verify --print-certs "${apk[0]}" | grep 'certificate SHA-256 digest:' > ../"$tree".cert
+            "$signer" verify "${apk[0]}"
             "$(dirname "$signer")/aapt" dump badging "${apk[0]}" > ../"$tree".badging
             grep -F "package: name='com.follow.clash.dev' " ../"$tree".badging | cut -d"'" -f4 > ../"$tree".version
             grep -E '^[0-9]+$' ../"$tree".version
             unzip -Z1 "${apk[0]}" > ../"$tree".files
             grep -Fx "lib/arm64-v8a/$library" ../"$tree".files
             test "$(awk -F/ '/^lib\// {print $2}' ../"$tree".files | sort -u)" = arm64-v8a
+            mv "${apk[0]}" "${apk[0]}.input"
             if [[ "$tree" == legacy ]]; then
               flutter clean
               go clean -cache
             fi
             popd
           done
-          cmp current.cert legacy.cert
           cmp current.version legacy.version
       - uses: actions/upload-artifact@v4
         with:
-          name: paired-android
+          name: android-signing-input
+          retention-days: 1
           path: |
-            current/dist/*.apk
-            legacy/dist/*.apk
+            current/dist/*.apk.input
+            legacy/dist/*.apk.input
           compression-level: 0
           if-no-files-found: error
 
 
+  sign:
+    needs: android
+    uses: ./.github/workflows/sign-android.yaml
+    with:
+      paired: true
+    secrets:
+      KEYSTORE: ${{ secrets.FLCLASH_ANDROID_KEYSTORE }}
+      STORE_PASSWORD: ${{ secrets.FLCLASH_ANDROID_STORE_PASSWORD }}
+
   publish:
-    needs: [desktop, android]
+    needs: [desktop, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -237,7 +249,7 @@ jobs:
               sha="$GITHUB_SHA"
               variant=low-power
               title='0.9.7 省电版 · Concord'
-              description='基于上游 v0.9.7-pre.1+1，保留省电和热点补丁。按正常版模式构建，不是上游正式版。'
+              description='基于上游 v0.9.7-pre.2，保留省电和热点补丁。按正常版模式构建，不是上游正式版。'
             fi
             tag="v$version-$variant-$GITHUB_RUN_ID"
             gh release create "$tag" "$version"/* --repo "$GITHUB_REPOSITORY" --target "$sha" \
@@ -246,6 +258,6 @@ jobs:
           同一设备、同一数据目录下切换。首次使用前请备份数据，切换前先停止代理并彻底退出。两版内核功能不同，新内核专属配置请在新版编辑。
           - macOS：仅 Apple Silicon，临时签名，未公证。
           - Windows：x64 安装版和便携版，请保持相同的数据目录，使用 TUN 时可能需要重新授权。
-          - Android：仅 arm64，两个 APK 共用本次构建临时签名，后续构建不保证可覆盖安装。
+          - Android：仅 arm64，两版共用固定签名。从临时签名版迁移时，请先备份数据，再卸载旧版。
           - 配套版本与校验信息：[本次构建]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)。"
           done

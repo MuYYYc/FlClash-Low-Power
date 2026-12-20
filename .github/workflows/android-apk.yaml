@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   apk:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -53,13 +54,14 @@ jobs:
       - name: Resolve Flutter dependencies
         run: flutter pub get
 
-      - name: Build with the runner's temporary Android signing key
+      - name: Build Android ARM64 for signing
         shell: bash
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           test ! -e android/app/keystore.jks
           version=$(yq -e '.version | split("+")[0]' pubspec.yaml)
+          BUILD_NUMBER=$(date -u +%Y%m%d%H) yq -i '.version = (.version | split("+")[0]) + "+" + strenv(BUILD_NUMBER)' pubspec.yaml
           dart tool/package.dart android --arch arm64 --env stable --tag "v$version" --verbose 2>&1 |
             awk '
               function stage(name) {
@@ -85,11 +87,19 @@ jobs:
           unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/files"
           test "$(awk -F/ '/^lib\// {print $2}' "$RUNNER_TEMP/files" | sort -u)" = arm64-v8a
           grep -Fx 'lib/arm64-v8a/libcore_jni.so' "$RUNNER_TEMP/files"
-          sha256sum "${apk[0]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          mv "${apk[0]}" "${apk[0]}.input"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FlClash-android-arm64
-          path: dist/*.apk
+          name: android-signing-input
+          path: dist/*.apk.input
+          retention-days: 1
           if-no-files-found: error
           compression-level: 0
+
+  sign:
+    needs: apk
+    uses: ./.github/workflows/sign-android.yaml
+    secrets:
+      KEYSTORE: ${{ secrets.FLCLASH_ANDROID_KEYSTORE }}
+      STORE_PASSWORD: ${{ secrets.FLCLASH_ANDROID_STORE_PASSWORD }}
