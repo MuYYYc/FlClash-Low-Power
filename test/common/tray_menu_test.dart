@@ -57,6 +57,7 @@ TrayState _trayState({
     autoLaunch: autoLaunch,
     systemProxy: systemProxy,
     tunEnable: tunEnable,
+    tunActive: tunEnable,
     isStart: isStart,
     groups: groups,
     selectedNames: selectedNames,
