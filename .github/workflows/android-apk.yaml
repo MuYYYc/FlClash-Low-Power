@@ -2,6 +2,12 @@ name: Android ARM64 APK
 
 on:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      FLCLASH_ANDROID_KEYSTORE:
+        required: true
+      FLCLASH_ANDROID_STORE_PASSWORD:
+        required: true
 
 permissions:
   actions: read
