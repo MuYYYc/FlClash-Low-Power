@@ -38,5 +38,7 @@ jobs:
           $core = @(Get-ChildItem portable -Recurse -Filter FlClashCore.exe)
           if ($core.Count -ne 1) { throw 'Expected one desktop core' }
           "TEST_CORE=$($core[0].FullName)" >> $env:GITHUB_ENV
-      - name: Compare DNS defaults with private route bypass
+      - name: Isolate forwarding on the default network interface
+        env:
+          PROBE_ENVIRONMENT: ${{ runner.environment }}
         run: ./.github/windows-tun.ps1
