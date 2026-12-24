@@ -1,0 +1,64 @@
+name: Windows TUN comparison
+on:
+  push:
+    branches: [diagnostics/windows-tun-9fhb9tm4]
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: fork-0.9.6
+            url: https://github.com/MuYYYc/FlClash-Low-Power/releases/download/v0.9.6-windows-x64-50014765660-1/FlClash-0.9.6-windows-amd64-portable.zip
+            sha: bf2f3701109409fc92426e9fba5bfe4c489381164f860e705541f1a0b9057640
+          - build: fork-0.9.7
+            url: https://github.com/MuYYYc/FlClash-Low-Power/releases/download/v0.9.7-low-power-50249836709/FlClash-0.9.7-windows-amd64-portable.zip
+            sha: 2db96c1745a3bae652127abfaedadf2e931caf1beb6e23d3b594f66a9b8f9c37
+          - build: upstream-0.9.7
+            url: https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-windows-amd64-portable.zip
+            sha: 701ecf2e6e26b3eb703f1adc32283a72319a1f7b1a24f49857794c94a667edad
+          - build: main-597a1daa
+    name: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and extract published portable package
+        if: matrix.url
+        env:
+          ZIP_URL: ${{ matrix.url }}
+          ZIP_SHA: ${{ matrix.sha }}
+        run: |
+          curl.exe -fsSL --retry 3 $env:ZIP_URL -o portable.zip
+          if ($LASTEXITCODE -or (Get-FileHash portable.zip).Hash -ne $env:ZIP_SHA) { throw 'Package integrity error' }
+          Expand-Archive portable.zip portable
+          $core = @(Get-ChildItem portable -Recurse -Filter FlClashCore.exe)
+          if ($core.Count -ne 1) { throw 'Expected one desktop core' }
+          "TEST_CORE=$($core[0].FullName)" >> $env:GITHUB_ENV
+      - name: Build exact main core and exercise Wintun recreation
+        if: matrix.build == 'main-597a1daa'
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.0
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: |
+          git submodule update --init --depth 1 concord
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location concord
+          if ((git rev-parse HEAD) -ne '597a1daa411e65fbe7f4f1d2610ea8c276a20956') { throw 'Wrong pin' }
+          choco install nasm --no-progress -y
+          $env:PATH += ';C:\Program Files\NASM'
+          rustup toolchain install 1.100.0 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p concord-tun --test wintun -- --ignored --test-threads=1
+          "DRIVER_RESULT=$LASTEXITCODE" >> $env:GITHUB_ENV
+          cargo build --locked -p concord-desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "TEST_CORE=$PWD\target\debug\concord.exe" >> $env:GITHUB_ENV
+      - name: Compare direct HTTPS, DNS and proxy before, during and after TUN
+        run: ./.github/windows-tun.ps1

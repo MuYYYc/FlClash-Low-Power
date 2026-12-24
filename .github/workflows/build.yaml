@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - '**'
+      - '!diagnostics/windows-tun-9fhb9tm4'
     tags:
       - 'v*'
   workflow_dispatch:
