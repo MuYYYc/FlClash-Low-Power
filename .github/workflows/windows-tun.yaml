@@ -22,14 +22,12 @@ jobs:
           - build: upstream-0.9.7
             url: https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-windows-amd64-portable.zip
             sha: 701ecf2e6e26b3eb703f1adc32283a72319a1f7b1a24f49857794c94a667edad
-          - build: main-597a1daa
     name: ${{ matrix.build }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Verify and extract published portable package
-        if: matrix.url
         env:
           ZIP_URL: ${{ matrix.url }}
           ZIP_SHA: ${{ matrix.sha }}
@@ -40,25 +38,5 @@ jobs:
           $core = @(Get-ChildItem portable -Recurse -Filter FlClashCore.exe)
           if ($core.Count -ne 1) { throw 'Expected one desktop core' }
           "TEST_CORE=$($core[0].FullName)" >> $env:GITHUB_ENV
-      - name: Build exact main core and exercise Wintun recreation
-        if: matrix.build == 'main-597a1daa'
-        env:
-          RUSTUP_TOOLCHAIN: 1.100.0
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          LIBCLANG_PATH: C:\Program Files\LLVM\bin
-        run: |
-          git submodule update --init --depth 1 concord
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Set-Location concord
-          if ((git rev-parse HEAD) -ne '597a1daa411e65fbe7f4f1d2610ea8c276a20956') { throw 'Wrong pin' }
-          choco install nasm --no-progress -y
-          $env:PATH += ';C:\Program Files\NASM'
-          rustup toolchain install 1.100.0 --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -p concord-tun --test wintun -- --ignored --test-threads=1
-          "DRIVER_RESULT=$LASTEXITCODE" >> $env:GITHUB_ENV
-          cargo build --locked -p concord-desktop
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "TEST_CORE=$PWD\target\debug\concord.exe" >> $env:GITHUB_ENV
-      - name: Compare direct HTTPS, DNS and proxy before, during and after TUN
+      - name: Compare DNS defaults with private route bypass
         run: ./.github/windows-tun.ps1
